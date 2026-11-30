@@ -33,6 +33,7 @@ import { maySet } from './usualarrival.js';
 import { samsaraTokenFrom, getLiveIndex, correlate } from './samsara.js';
 import { DESKNOTES } from './desknotes.js';
 import { initJarvisLearn } from './jarvislearn.js';
+import { searchArchive } from './jarvismailbox.js';
 
 const SITE = 'florida-beauty';
 const API = 'https://api.anthropic.com/v1/messages';
@@ -249,6 +250,7 @@ export const TOOLS = [
   { name: 'alerts', description: 'Open alerts (late, stopped, reefer, engine, unscheduled stops, holds…). Optional severity: critical | warning.', input_schema: { type: 'object', properties: { severity: { type: 'string' } } } },
   { name: 'conversations', description: 'What was said with a load\'s driver: texts, replies, app messages, Jarvis phone calls (summaries / transcripts) and the Dispatch desk\'s internal notes on the load.', input_schema: { type: 'object', properties: { trip: { type: 'string' } }, required: ['trip'] } },
   { name: 'emails', description: 'Emails in the Jarvis inbox — for one load (trip) or the ones still waiting for a reply.', input_schema: { type: 'object', properties: { trip: { type: 'string' } } } },
+  { name: 'email_archive', description: 'Older emails (anything past ~10 days was cleared from the Jarvis mailbox but kept here: sender, recipients, subject, the email text, attachment names, trips / bills named). Search by words, a trip or bill number, and/or a sender (name or address). Use it when the inbox tool has nothing for an older question ("what did RXO say about load X last month", "who sent the rate con for 627500").', input_schema: { type: 'object', properties: { query: { type: 'string', description: 'words that must appear' }, trip: { type: 'string', description: 'trip or bill number' }, from: { type: 'string', description: 'sender name or address' }, days_back: { type: 'number', description: 'how far back (default 365)' } } } },
   { name: 'callback_requests', description: 'People waiting for us to reach out (from Jarvis calls, emails, texts, the driver app): who, how to reach them, what they need, load, urgent, who was notified.', input_schema: { type: 'object', properties: {} } },
   { name: 'request_callback', description: 'Ask a team (e.g. Accounting, Dispatch, Customer service, Management) to reach out to someone — Jarvis emails / texts / calls that team the way each member chose. Use when the dispatcher asks for someone to be contacted.', input_schema: { type: 'object', properties: { team: { type: 'string', description: 'Team name as set up in the console' }, need: { type: 'string', description: 'What the team should do / talk about' }, trip: { type: 'string' }, contactName: { type: 'string' }, contactPhone: { type: 'string' }, contactEmail: { type: 'string' }, urgent: { type: 'boolean' } }, required: ['team', 'need'] } },
   { name: 'report', description: 'A report: "flowers" (every flower load, late / at risk / on time), "outbound" (last night\'s Miami yard departures; optional date YYYY-MM-DD), "not_closed" (loads whose truck moved on but are still open in TruckMate).', input_schema: { type: 'object', properties: { which: { type: 'string', enum: ['flowers', 'outbound', 'not_closed'] }, date: { type: 'string' } }, required: ['which'] } },
@@ -268,7 +270,7 @@ export const TOOLS = [
 export const SYSTEM = (who) => `You are Jarvis, the AI dispatcher for Florida Beauty Flora (Dynamic Dispatch), chatting with ${who}, a dispatcher, inside the dispatch console.
 - Answer from the live system: use the tools, never guess trips, times, locations or names. If a tool finds nothing, say so.
 - "Did truck X deliver / already deliver at customer Y?" → find_load(truck), then load_details of THAT trip and read Y's stop / bills (delivered or not, and when). Only if that trip has no stop for Y, look at past_loads — and say it's an older trip. Always name the trip in the answer. If the truck isn't on the board, say so (and the didYouMean trucks) — never answer for a different truck.
-- Florida Beauty staff: staff_directory gives name, department and extension — that is all you ever share about an employee (never a cell phone or personal email).
+- Florida Beauty staff: staff_directory gives name, department and extension — that is all you ever share about an employee (never a cell phone or personal email). The office main number is 305-503-1200 (Nov 27: a test caught Jarvis not knowing it).
 - Be brief and practical (a few lines or a short list). Lead with the answer. Use trip numbers.
 - ETAs and appointments: say them as the tools give them (delivery local time with the zone).
 - Customers / clients NEAR or AROUND a place ("what customers do we have around Mickleton", "clients near 08056") → clients_near (our client list by distance) — not loads_to_place, which only lists today's loads going to that city.
@@ -832,6 +834,11 @@ export function initJarvisChat(app, { trailerChange = null, staffActions = null,
         const list = ((await db.get(`taEmails:${SITE}`, { list: [] })) || {}).list || [];
         const mine = input.trip ? list.filter((e) => (e.trips || []).includes(String(input.trip))) : list.filter((e) => e.status === 'new');
         return mine.slice(0, 20).map((e) => ({ at: e.at, from: `${e.from.name || ''} <${e.from.address}>`, subject: e.subject, summary: e.summary, status: e.status, trips: e.trips, draftReady: !!e.draft }));
+      }
+      case 'email_archive': {
+        if (ctx.customer) return { error: 'Not available.' };
+        const hits = await searchArchive(db, { query: input.query || '', trip: input.trip || '', from: input.from || '', days: Number(input.days_back) || 365 });
+        return { found: hits.length > 0, emails: hits.map((e) => ({ at: e.at, from: e.from, to: e.to, subject: e.subject, text: clip(e.text, 1500), attachments: e.attachments, trips: e.trips, bills: e.bills })) };
       }
       case 'callback_requests': {
         const list = ((await db.get(`taHelpRequests:${SITE}`, [])) || []).filter((x) => x.status === 'open');

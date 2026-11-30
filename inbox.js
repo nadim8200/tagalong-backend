@@ -22,6 +22,7 @@
 // Needs Graph application permissions Mail.Read + Mail.Send (Mail.ReadWrite to
 // mark emails read). Without Mail.Read the inbox just stays off.
 // ---------------------------------------------------------------
+import { initJarvisMailbox } from './jarvismailbox.js';
 import { NO_MONEY } from './moneyrule.js';
 import { staffDelivery } from './staffpod.js';
 import { photosOf } from './breakdownphotos.js';
@@ -404,6 +405,7 @@ export function initInbox(app, { ocLoads = null, requireAuth, db, stopReview = n
   const siteOf = (req) => String((req.query && req.query.site) || (req.body && req.body.site) || 'florida-beauty');
   const who = (req) => (req.user && (req.user.name || req.user.email)) || 'dispatcher';
   const g = (path, opts) => graph(path, opts, { env, fetchFn });
+  initJarvisMailbox(app, { requireAuth, g, db, env });   // the mailbox's space: count / clean old emails (admins, Nov 30)
   const graphRawFn = (path) => graphRaw(path, { env, fetchFn });
   const board = async (site) => { try { return getBoard ? ((await getBoard(site)).trips || []) : []; } catch { return []; } };
   const tripNo = (it) => String((((it && it.trip) || it || {}).tripNumber) || (it && it._id) || '');
