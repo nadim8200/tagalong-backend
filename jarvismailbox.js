@@ -80,12 +80,12 @@ export function initJarvisMailbox(app, { requireAuth, g, db = null, env = proces
   }
   // every mail folder, children too (2 levels)
   async function folders() {
-    const top = ((await g('/mailFolders?$top=100&includeHiddenFolders=false&$select=id,displayName,totalItemCount,unreadItemCount,childFolderCount,sizeInBytes')) || {}).value || [];
+    const top = ((await g('/mailFolders?$top=100&includeHiddenFolders=false&$select=id,displayName,totalItemCount,unreadItemCount,childFolderCount')) || {}).value || [];
     const out = [];
     for (const f of top) {
       out.push(f);
       if (f.childFolderCount) {
-        const kids = ((await g(`/mailFolders/${encodeURIComponent(f.id)}/childFolders?$top=100&$select=id,displayName,totalItemCount,unreadItemCount,childFolderCount,sizeInBytes`).catch(() => null)) || {}).value || []; // eslint-disable-line no-await-in-loop
+        const kids = ((await g(`/mailFolders/${encodeURIComponent(f.id)}/childFolders?$top=100&$select=id,displayName,totalItemCount,unreadItemCount,childFolderCount`).catch(() => null)) || {}).value || []; // eslint-disable-line no-await-in-loop
         kids.forEach((k) => out.push({ ...k, displayName: `${f.displayName} / ${k.displayName}` }));
       }
     }
