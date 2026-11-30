@@ -123,8 +123,12 @@ export function downSince(list = [], yard, rows = [], currentAt = null) {
 }
 
 // One row from the phone, cleaned. Pure.
-export const READINESS = ['available', 'assigned', 'hold', 'down'];
-export const READINESS_LABEL = { available: 'Available', assigned: 'Assigned and cleared', hold: 'Hold — needs attention', down: 'Down' };
+// Nov 30 (Nadim): "Out of service" — worse than Down: won't be repaired, a long repair, or something pending (title / insurance /
+// sale). Not fleet; it comes back every check (like Down) with why and since when, until put back in service.
+export const READINESS = ['available', 'assigned', 'hold', 'down', 'oos'];
+export const READINESS_LABEL = { available: 'Available', assigned: 'Assigned and cleared', hold: 'Hold — needs attention', down: 'Down', oos: 'Out of service' };
+export const OOS_WHY = ['norepair', 'long', 'pending', 'other'];
+export const OOS_WHY_LABEL = { norepair: "Won't be repaired", long: 'Long repair', pending: 'Pending — title / insurance / sale', other: 'Other' };
 const pick = (v, list) => (list.includes(v) ? v : null);
 export const CONDITIONS = ['clear', 'issue', 'shop', 'dealer'];
 // whole days at the dealer: from the day it went to the check's day. Pure.
@@ -144,6 +148,8 @@ export function cleanRow(r = {}) {
     atDealer: kind === 'truck' && !!r.atDealer,
     dealerSince: kind === 'truck' && r.atDealer && /^\d{4}-\d\d-\d\d$/.test(String(r.dealerSince || '')) ? String(r.dealerSince) : null,
     access: kind === 'truck' ? pick(r.access, ['clear', 'blocked']) : null,
+    oosWhy: r.readiness === 'oos' ? pick(r.oosWhy, OOS_WHY) || 'other' : null,
+    oosSince: r.readiness === 'oos' && /^\d{4}-\d\d-\d\d$/.test(String(r.oosSince || '')) ? String(r.oosSince) : null,
     companyTruck: kind === 'truck' && !!r.companyTruck, localTruck: kind === 'truck' && !!r.localTruck, ownerOperator: kind === 'truck' && !!r.ownerOperator, outsideCarrier: kind === 'truck' && !!r.outsideCarrier,
     comments: String(r.comments || '').trim().slice(0, 1000) || null,
     // Nov 24: the issues added one by one on the card (comments carries them joined, for the summary and the email)
@@ -176,7 +182,7 @@ export function compareCheck(expected = [], rows = [], day = null, loads = {}) {
   const here = rows.filter((r) => r.here);
   // what the yard saw that needs someone: blocked in, needs cleaning, on hold, down
   const atD = (r) => { const n = dealerDays(r.dealerSince, day); return `at the dealer${n != null ? ` (${n} day${n === 1 ? '' : 's'})` : ''}`; };
-  const why = (r) => [r.condition === 'shop' ? 'in the shop' : null, r.condition === 'dealer' && !r.atDealer ? 'needs the dealer' : null, r.atDealer ? atD(r) : null, r.access === 'blocked' ? 'blocked in' : null, r.inside === 'cleaning' ? 'needs cleaning' : null, r.readiness === 'hold' ? 'on hold — needs attention' : null, r.readiness === 'down' ? 'down — cannot use' : null].filter(Boolean).join(', ');
+  const why = (r) => [r.condition === 'shop' ? 'in the shop' : null, r.condition === 'dealer' && !r.atDealer ? 'needs the dealer' : null, r.atDealer ? atD(r) : null, r.access === 'blocked' ? 'blocked in' : null, r.inside === 'cleaning' ? 'needs cleaning' : null, r.readiness === 'hold' ? 'on hold — needs attention' : null, r.readiness === 'down' ? 'down — cannot use' : null, r.readiness === 'oos' ? `out of service — ${(OOS_WHY_LABEL[r.oosWhy] || 'other').toLowerCase()}` : null].filter(Boolean).join(', ');
   const observations = here.filter((r) => why(r)).map((r) => ({ unit: r.unit, kind: r.kind, why: why(r), comments: [r.comments, r.notes].filter(Boolean).join(' · ') || null }));
   const split = (list) => ({ trucks: list.filter((r) => r.kind === 'truck').length, trailers: list.filter((r) => r.kind === 'trailer').length });
   const readiness = Object.fromEntries(READINESS.map((k) => [k, split(here.filter((r) => r.readiness === k && !(k === 'available' && isLoadedTrailer(r, loads))))]));

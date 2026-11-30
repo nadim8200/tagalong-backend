@@ -64,7 +64,7 @@ test('the design\'s fields (Nov 22): seen, office readiness, partial load, insid
   ];
   assert.equal(rows[2].loaded, 'partial'); assert.equal(rows[3].inside, null, 'inside is for trailers'); assert.equal(rows[4].readiness, null);
   const r = compareCheck([{ unit: '9999', kind: 'truck' }], rows);
-  assert.deepEqual(r.readiness, { available: { trucks: 0, trailers: 1 }, assigned: { trucks: 0, trailers: 1 }, hold: { trucks: 1, trailers: 0 }, down: { trucks: 1, trailers: 0 } });
+  assert.deepEqual(r.readiness, { available: { trucks: 0, trailers: 1 }, assigned: { trucks: 0, trailers: 1 }, hold: { trucks: 1, trailers: 0 }, down: { trucks: 1, trailers: 0 }, oos: { trucks: 0, trailers: 0 } });
   assert.deepEqual(r.classes, { companyTruck: 1, localTruck: 1, ownerOperator: 1, outsideCarrier: 0 });
   assert.deepEqual(r.observations.map((o) => [o.unit, o.why]), [['7304', 'needs cleaning'], ['4504', 'blocked in, on hold — needs attention'], ['2094', 'down — cannot use']]);
   assert.deepEqual(r.damage.map((d) => d.unit), ['2094'], 'a visible issue on a truck');
@@ -256,4 +256,17 @@ test('the yard email: unit numbers and the date are not turned into links by pho
   assert.match(m.html, /format-detection" content="telephone=no,date=no,address=no"/);
   assert.match(m.html, /color-scheme" content="light only"/);
   assert.match(m.text, /READY TRAILERS \(1\): 7331/);   // the plain text keeps the plain number
+});
+
+test('out of service (Nov 30): worse than down — kept with why and since; its own email card; counted apart from down', async () => {
+  const r = cleanRow({ unit: '988', kind: 'truck', here: true, readiness: 'oos', oosWhy: 'norepair', oosSince: '2026-10-14' });
+  assert.deepEqual([r.readiness, r.oosWhy, r.oosSince], ['oos', 'norepair', '2026-10-14']);
+  assert.equal(cleanRow({ unit: '1', kind: 'truck', readiness: 'oos', oosWhy: 'junk' }).oosWhy, 'other');
+  assert.equal(cleanRow({ unit: '1', kind: 'truck', readiness: 'down', oosWhy: 'norepair' }).oosWhy, null);
+  const c = compareCheck([], [r, cleanRow({ unit: '1080', kind: 'truck', here: true, readiness: 'down', comments: 'parts' })]);
+  assert.deepEqual([c.readiness.oos.trucks, c.readiness.down.trucks], [1, 1]);
+  assert.match(c.observations.find((x) => x.unit === '988').why, /out of service — won't be repaired/);
+  const { yardCheckEmail } = await import('../yardcheckemail.js');
+  const e = yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'Ana', checkedAt: '2026-11-30T17:20:00Z', day: '2026-11-30', rows: [r] });
+  assert.match(e.html, /Out of service/); assert.match(e.html, /Won&#39;t be repaired/); assert.match(e.html, /Oct 14/);
 });

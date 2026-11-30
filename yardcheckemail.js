@@ -6,7 +6,8 @@
 // ---------------------------------------------------------------
 const YARD = { MIAMI: 'Miami yard', VENTURA: 'Ventura yard' };
 const TZ = { MIAMI: 'America/New_York', VENTURA: 'America/Los_Angeles' };
-const READY = [['available', 'Available', '#E3F5EA', '#166534'], ['assigned', 'Assigned and cleared', '#E8EEFC', '#1D4ED8'], ['hold', 'Hold — needs attention', '#FDF3E1', '#92400E'], ['down', 'Down · cannot use', '#FDE8E8', '#B91C1C']];
+const READY = [['available', 'Available', '#E3F5EA', '#166534'], ['assigned', 'Assigned and cleared', '#E8EEFC', '#1D4ED8'], ['hold', 'Hold — needs attention', '#FDF3E1', '#92400E'], ['down', 'Down · cannot use', '#FDE8E8', '#B91C1C'], ['oos', 'Out of service · not in use', '#E5E7EB', '#111827']];
+const OOS_WHY_LABEL = { norepair: "Won't be repaired", long: 'Long repair', pending: 'Pending — title / insurance / sale', other: 'Other' };
 const CLASSES = [['companyTruck', 'company'], ['localTruck', 'local'], ['ownerOperator', 'owner op'], ['outsideCarrier', 'OC']];
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const name = (r) => `${r.kind === 'truck' ? 'Truck' : 'Trailer'} ${r.unit}`;
@@ -65,6 +66,7 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
   const local = trucks.filter((r) => r.localTruck);
   const hold = rows.filter((r) => r.readiness === 'hold');
   const down = rows.filter((r) => r.readiness === 'down');
+  const oos = rows.filter((r) => r.readiness === 'oos');   // Nov 30: worse than down — not fleet
   const unset = trucks.filter((r) => !r.readiness && !r.localTruck);
   const subject = `${test ? 'TEST — ' : ''}${yard} · ${shift.toLowerCase()} · READY: ${readyTrucks.length} truck${readyTrucks.length === 1 ? '' : 's'} · ${readyTrailers.length} trailer${readyTrailers.length === 1 ? '' : 's'} · ${down.length} down · ${hold.length} hold`;
 
@@ -119,6 +121,8 @@ ${onLoadEmpty.length ? `<div style="background:#FFF7ED;border:1px solid #FED7AA;
 ${loadedRows.length ? card('Loaded trailers', loadedRows.length, '#1D4ED8', table(`<tr>${th('TRAILER', '22%')}${th('LOAD')}${th('GOING TO')}${th('DELIVER BY')}</tr>`, loadedRows.map(({ r, l }) => `<tr>${td(`<b style="font-size:15px">${noLink(r.unit)}</b>${r.readiness === 'down' ? `<div>${badge('down', '#FEE2E2', '#991B1B')}</div>` : ''}`)}${td(l ? `Trip ${noLink(l.trip)}` : '<span style="color:#8A94A6">—</span>')}${td(l && l.to ? esc(town(l.to)) : '<span style="color:#8A94A6">—</span>')}${td(l && l.deliverBy ? `<b>${noLink(fmtWhen(l.deliverBy))}</b>` : '<span style="color:#8A94A6">not given</span>', ';white-space:nowrap')}</tr>`).join(''))) : ''}
 
 ${downRows.length ? card('Down', downRows.length, '#DC2626', table(`<tr>${th('UNIT', '22%')}${th('REASON')}${th('DOWN FOR')}</tr>`, downRows.map(({ r, why, note, d, eta }) => { const [bg, fg] = whyColor[why] || whyColor.Other; return `<tr>${td(unitCell(r))}${td(`${badge(why, bg, fg)}${note && !/^update$/i.test(note) ? `<div style="font-size:13px;color:#5B6676;margin-top:5px">${esc(short(note, 60))}</div>` : ''}${eta ? `<div style="font-size:12.5px;color:#1D4ED8;font-weight:700;margin-top:4px">Ready ETA ${esc(fmtWhen(eta))}</div>` : ''}${dvrUnits.has(unitKeyOf(r)) ? `<div style="margin-top:4px">${badge('DVIR open', '#FEE2E2', '#991B1B')}</div>` : ''}`)}${td(`<b style="color:${d.days >= 7 ? '#B91C1C' : d.days >= 3 ? '#B45309' : '#14213D'}">${esc(d.text)}</b>${d.since ? `<div style="font-size:11.5px;color:#8A94A6">since ${esc(d.since)}</div>` : ''}`, ';white-space:nowrap')}</tr>`; }).join('')), 'Longest first · "New today" = first check it showed up down') : ''}
+
+${oos.length ? card('Out of service', oos.length, '#111827', table(`<tr>${th('UNIT', '22%')}${th('WHY')}${th('SINCE')}</tr>`, oos.map((r) => `<tr>${td(unitCell(r))}${td(`<b>${esc(OOS_WHY_LABEL[r.oosWhy] || 'Other')}</b>${noteOf(r) && !/^update$/i.test(noteOf(r)) ? `<div style="font-size:13px;color:#5B6676;margin-top:5px">${esc(short(noteOf(r), 60))}</div>` : ''}`)}${td(r.oosSince ? esc(fmtWhen(r.oosSince)) : '<span style="color:#8A94A6">—</span>', ';white-space:nowrap')}</tr>`).join('')), 'Not counted as fleet · back every check until put back in service') : ''}
 
 ${hold.length ? card('On hold', hold.length, '#D97706', table('', hold.map((r) => `<tr>${td(unitCell(r), ';width:22%')}${td(esc(noteOf(r) && !/^update$/i.test(noteOf(r)) ? noteOf(r) : 'No note'))}</tr>`).join(''))) : ''}
 
