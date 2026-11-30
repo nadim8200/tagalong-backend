@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { yardClock, expectedUnits, cleanRow, compareCheck, dueNow, initYardCheck, checksByDay } from '../yardcheck.js';
+import { yardClock, expectedUnits, cleanRow, compareCheck, dueNow, initYardCheck, checksByDay, diffCheck } from '../yardcheck.js';
 
 const REPORT = { hubs: [{ key: 'MIAMI', trailers: [{ trailer: '07280', unitOn: true, setF: 34, returnF: 35, onLoad: '627700', source: 'Thermo King' }, { trailer: '18094', unitOn: false, onLoad: null }] }, { key: 'VENTURA', trailers: [{ trailer: '262041' }] }] };
 const TRUCKS = { hubs: [{ key: 'MIAMI', trucks: [{ unit: '4504', trip: '627700', drivers: [{ name: 'Ferney Urrego' }], gpsAt: 'x' }] }] };
@@ -43,6 +43,10 @@ test('the routes: send a check (sent again → replaced), today\'s morning / nig
   assert.equal(a.body.check.shift, 'morning'); assert.equal(a.body.check.missing, 2, '18094 not here + truck 4504 never added');
   await call('POST /truckmate/yard-checks', { body: { yard: 'MIAMI', rows: [{ unit: '7280', kind: 'trailer', here: true }, { unit: '18094', kind: 'trailer', here: true }] } });
   assert.equal(s.taYardChecks.list.length, 1, 'one per yard, day and shift'); assert.deepEqual(s.taYardChecks.list[0].result.missing.map((m) => m.unit), ['4504']); assert.ok(s.taYardChecks.list[0].updated);
+  // an update (Nov 30): the first send is kept as it went out, and what changed since the last send
+  const u = s.taYardChecks.list[0];
+  assert.equal(u.updates, 1); assert.equal(u.first.rows.filter((r) => r.here).length, 1, 'first send: only 7280 here');
+  assert.deepEqual(u.change.arrived.map((x) => x.unit), ['18094']); assert.deepEqual(u.change.left, []);
   clock = Date.parse('2026-11-23T04:30:00Z');       // 11:30 PM Miami, no night check yet
   const g = await call('GET /truckmate/yard-checks', { query: { yard: 'MIAMI' } });
   assert.equal(g.body.today.morning.by, 'Yard Miami'); assert.equal(g.body.today.night, null); assert.equal(g.body.today.late.night, true);
@@ -269,4 +273,24 @@ test('out of service (Nov 30): worse than down — kept with why and since; its 
   const { yardCheckEmail } = await import('../yardcheckemail.js');
   const e = yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'Ana', checkedAt: '2026-11-30T17:20:00Z', day: '2026-11-30', rows: [r] });
   assert.match(e.html, /Out of service/); assert.match(e.html, /Won&#39;t be repaired/); assert.match(e.html, /Oct 14/);
+});
+
+test('update the check (Nov 30): arrived, left and changed since the last send — and the update email says so up top', async () => {
+  const prev = [{ unit: '2211', kind: 'truck', here: true, readiness: 'hold' }, { unit: '7304', kind: 'trailer', here: true, readiness: 'available', loaded: 'empty' }, { unit: '988', kind: 'truck', here: true, readiness: 'down' }];
+  const now = [{ unit: '2211', kind: 'truck', here: true, readiness: 'available' }, { unit: 'TL 7304', kind: 'trailer', here: true, readiness: 'available', loaded: 'loaded' }, { unit: '2403', kind: 'truck', here: true, readiness: 'available' }, { unit: '988', kind: 'truck', here: false }];
+  const d = diffCheck(prev, now);
+  assert.deepEqual(d.arrived.map((x) => x.unit), ['2403']);
+  assert.deepEqual(d.left.map((x) => x.unit), ['988'], 'marked not here = left');
+  assert.deepEqual(d.changed.map((x) => [x.unit, x.what]), [['2211', 'Hold → Available'], ['7304', 'empty → loaded']]);
+  const { yardCheckEmail } = await import('../yardcheckemail.js');
+  const m = yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'nadim', checkedAt: '2026-11-30T20:33:00Z', rows: now, updates: 1, change: { since: '2026-11-30T20:04:00Z', ...d } });
+  assert.match(m.subject, /^UPDATE — /);
+  // the units that came in since show NEW wherever they're listed, the changed ones UPDATED — in the html and the text
+  const hb = m.html.replace(/&zwnj;/g, '');
+  assert.match(hb, /2403<span[^>]*>NEW<\/span>/); assert.match(hb, /2211<span[^>]*>UPDATED<\/span>/); assert.match(hb, /TL 7304<\/b><span[^>]*>UPDATED/);
+  assert.match(m.text, /READY TRUCKS \(2\): 2211 \(UPDATED\), 2403 \(NEW\)/);
+  const h = m.html.replace(/&zwnj;/g, '');
+  assert.match(h, /SINCE THE 3:04 PM CHECK/); assert.match(h, /\+1 arrived:<\/b> TK 2403 \(Available\)/); assert.match(h, /TL 7304 empty → loaded/); assert.match(m.text, /^UPDATE — since the 3:04 PM check:/);
+  assert.match(yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'n', checkedAt: '2026-11-30T20:33:00Z', rows: now, updates: 2, change: { since: '2026-11-30T20:20:00Z', ...d } }).subject, /^UPDATE 2 — /);
+  assert.doesNotMatch(yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'n', checkedAt: '2026-11-30T20:33:00Z', rows: now }).subject, /UPDATE/, 'a first send is not an update');
 });

@@ -8,6 +8,7 @@ const YARD = { MIAMI: 'Miami yard', VENTURA: 'Ventura yard' };
 const TZ = { MIAMI: 'America/New_York', VENTURA: 'America/Los_Angeles' };
 const READY = [['available', 'Available', '#E3F5EA', '#166534'], ['assigned', 'Assigned and cleared', '#E8EEFC', '#1D4ED8'], ['hold', 'Hold — needs attention', '#FDF3E1', '#92400E'], ['down', 'Down · cannot use', '#FDE8E8', '#B91C1C'], ['oos', 'Out of service · not in use', '#E5E7EB', '#111827']];
 const OOS_WHY_LABEL = { norepair: "Won't be repaired", long: 'Long repair', pending: 'Pending — title / insurance / sale', other: 'Other' };
+const READY_LABEL_EMAIL = { available: 'Available', assigned: 'Assigned', hold: 'Hold', down: 'Down', oos: 'Out of service' };
 const CLASSES = [['companyTruck', 'company'], ['localTruck', 'local'], ['ownerOperator', 'owner op'], ['outsideCarrier', 'OC']];
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const name = (r) => `${r.kind === 'truck' ? 'Truck' : 'Trailer'} ${r.unit}`;
@@ -68,7 +69,18 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
   const down = rows.filter((r) => r.readiness === 'down');
   const oos = rows.filter((r) => r.readiness === 'oos');   // Nov 30: worse than down — not fleet
   const unset = trucks.filter((r) => !r.readiness && !r.localTruck);
-  const subject = `${test ? 'TEST — ' : ''}${yard} · ${shift.toLowerCase()} · READY: ${readyTrucks.length} truck${readyTrucks.length === 1 ? '' : 's'} · ${readyTrailers.length} trailer${readyTrailers.length === 1 ? '' : 's'} · ${down.length} down · ${hold.length} hold`;
+  // an update to a check already sent (Nov 30): UPDATE in the subject and a "since the last send" box at the top
+  const ch = !test && c.change ? c.change : null;
+  const chN = ch ? ch.arrived.length + ch.left.length + ch.changed.length : 0;
+  const unitTag = (u) => `${u.kind === 'trailer' ? 'TL' : 'TK'} ${u.unit}`;
+  // Nov 30 (Nadim: "the units added after the previous check visible"): NEW / UPDATED on each unit, everywhere it shows below
+  const ukey = (r) => `${r.kind}:${String(r.unit == null ? '' : r.unit).trim().toUpperCase().replace(/^(TL|TRL|TRAILER|TK|TRUCK)\s*/, '').replace(/\s+/g, '').replace(/^0+(?=\d)/, '')}`;
+  const newKeys = new Set(ch ? ch.arrived.map(ukey) : []); const chgKeys = new Set(ch ? ch.changed.map(ukey) : []);
+  const freshOf = (r) => (newKeys.has(ukey(r)) ? 'new' : chgKeys.has(ukey(r)) ? 'chg' : null);
+  const freshBadge = (r) => { const f = freshOf(r); return f ? `<span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:${f === 'new' ? '#16A34A' : '#2563EB'};color:#FFFFFF;font-size:10.5px;font-weight:800;letter-spacing:.6px;vertical-align:2px">${f === 'new' ? 'NEW' : 'UPDATED'}</span>` : ''; };
+  const freshText = (r) => { const f = freshOf(r); return f ? (f === 'new' ? ' (NEW)' : ' (UPDATED)') : ''; };
+  const sinceWhen = ch && ch.since ? new Date(ch.since).toLocaleString('en-US', { timeZone: TZ[c.yard] || TZ.MIAMI, hour: 'numeric', minute: '2-digit' }) : '';
+  const subject = `${test ? 'TEST — ' : ch ? `UPDATE${c.updates > 1 ? ` ${c.updates}` : ''} — ` : ''}${yard} · ${shift.toLowerCase()} · READY: ${readyTrucks.length} truck${readyTrucks.length === 1 ? '' : 's'} · ${readyTrailers.length} trailer${readyTrailers.length === 1 ? '' : 's'} · ${down.length} down · ${hold.length} hold`;
 
   // ── the look (Nov 24, Nadim: "more modern, and all the info shows: ready trucks and trailers, loaded trailers and delivery
   // time, down trucks / trailers with the reason and how long they've been down") — cards, big numbers, clean tables.
@@ -76,7 +88,7 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
   const nm = (r) => `${r.kind === 'truck' ? 'TK' : 'TL'} ${r.unit}`;
   const nowMs = Date.parse(c.checkedAt || c.at) || Date.now();
   const downFor = (r) => { const t = Date.parse(downSince[unitKeyOf(r)] || ''); if (!Number.isFinite(t)) return { text: 'New today', days: 0 }; const d = Math.floor((nowMs - t) / 86400000); return d < 1 ? { text: 'New today', days: 0 } : { text: `${d} day${d === 1 ? '' : 's'}`, days: d, since: fmtWhen(new Date(t).toISOString().slice(0, 10)) }; };
-  const pill = (r, note, warn) => `<span style="display:inline-block;margin:0 6px 8px 0;padding:6px 10px;border-radius:10px;background:${warn ? '#FFF4E5' : '#FFFFFF'};border:1px solid ${warn ? '#F5B35C' : '#BBE5C8'};font-size:15px;font-weight:700;color:#0F2A1D;white-space:nowrap">${noLink(r.unit)}${note ? `<span style="font-size:12px;font-weight:600;color:${warn ? '#B45309' : '#4B6B57'}"> · ${esc(note)}</span>` : ''}</span>`;
+  const pill = (r, note, warn) => `<span style="display:inline-block;margin:0 6px 8px 0;padding:6px 10px;border-radius:10px;background:${warn ? '#FFF4E5' : '#FFFFFF'};border:1px solid ${warn ? '#F5B35C' : '#BBE5C8'};font-size:15px;font-weight:700;color:#0F2A1D;white-space:nowrap">${noLink(r.unit)}${freshBadge(r)}${note ? `<span style="font-size:12px;font-weight:600;color:${warn ? '#B45309' : '#4B6B57'}"> · ${esc(note)}</span>` : ''}</span>`;
   const hero = (n, label, sub, list) => `<td width="50%" class="stack" style="padding:6px;vertical-align:top"><div style="background:linear-gradient(160deg,#E9FBEF,#D4F5DF);background-color:#E3F8EA;border-radius:18px;padding:18px 18px 10px">
 <div style="font-size:11px;letter-spacing:1.6px;font-weight:800;color:#15803D">READY ${esc(label.toUpperCase())}</div>
 <div style="font-size:56px;line-height:1;font-weight:800;color:#0F5132;margin-top:6px">${n}</div><div style="font-size:12px;color:#3F6B50;margin:4px 0 12px">${sub}</div>
@@ -87,7 +99,7 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
   const th = (t, w = '') => `<th align="left" style="padding:9px 18px;font-size:10.5px;letter-spacing:1.2px;color:#8A94A6;font-weight:800;background:#F8FAFC${w ? `;width:${w}` : ''}">${t}</th>`;
   const td = (v, x = '') => `<td style="padding:11px 18px;border-top:1px solid #F0F2F6;font-size:14px;color:#14213D;vertical-align:top${x}">${v}</td>`;
   const table = (head, body) => `<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${head}${body}</table>`;
-  const unitCell = (r) => `<b style="font-size:15px">${noLink(nm(r))}</b>${r.ownerOperator ? '<div style="font-size:11px;color:#8A94A6">owner op</div>' : r.localTruck ? '<div style="font-size:11px;color:#7E22CE">local</div>' : ''}`;
+  const unitCell = (r) => `<b style="font-size:15px">${noLink(nm(r))}</b>${freshBadge(r)}${r.ownerOperator ? '<div style="font-size:11px;color:#8A94A6">owner op</div>' : r.localTruck ? '<div style="font-size:11px;color:#7E22CE">local</div>' : ''}`;
   const badge = (t, bg, fg) => `<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:${bg};color:${fg};font-size:12px;font-weight:800;white-space:nowrap">${esc(t)}</span>`;
 
   const truckPills = readyTrucks.map((r) => pill(r, sus(r) || short(noteOf(r).replace(/^update$/i, ''), 16) || (r.ownerOperator ? 'owner op' : ''), !!sus(r))).join('');
@@ -103,9 +115,17 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
 <style>:root{color-scheme:light only;supported-color-schemes:light only}a[x-apple-data-detectors],u + #body a{color:inherit!important;text-decoration:none!important;font:inherit!important}@media (max-width:600px){.stack{display:block!important;width:100%!important;box-sizing:border-box}}</style>
 <div style="max-width:720px;margin:0 auto">
 <div style="background:#0F1B33;border-radius:20px;padding:20px 22px;color:#FFFFFF">
-<div style="font-size:11px;letter-spacing:2px;font-weight:800;color:#8FB0FF">${test ? 'TEST · NOT SAVED · ' : ''}YARD CHECK</div>
+<div style="font-size:11px;letter-spacing:2px;font-weight:800;color:#8FB0FF">${test ? 'TEST · NOT SAVED · ' : ch ? 'UPDATE · ' : ''}YARD CHECK</div>
 <div style="font-size:24px;font-weight:800;margin-top:4px">${esc(yard)} · ${shift.toLowerCase()}</div>
 <div style="font-size:13px;color:#AFC0DB;margin-top:4px">${noLink(when)} · checked by ${esc(c.by)} · ${trucks.length} trucks · ${trailers.length} trailers on the ground</div></div>
+
+${ch ? `<div style="background:#FFFFFF;border:2px solid #2563EB;border-radius:16px;padding:14px 18px;margin-top:10px;font-size:14px;line-height:1.6">
+<div style="font-size:11px;letter-spacing:1.5px;font-weight:800;color:#1D4ED8">SINCE THE ${noLink(sinceWhen.toUpperCase())} ${c.updates > 1 ? 'UPDATE' : 'CHECK'}</div>
+${!chN ? '<div style="color:#5B6676">No units arrived, left or changed — the update only re-confirms the sheet.</div>' : ''}
+${ch.arrived.length ? `<div><b style="color:#15803D">+${ch.arrived.length} arrived:</b> ${ch.arrived.map((u) => `${noLink(unitTag(u))}${u.readiness ? ` (${esc(READY_LABEL_EMAIL[u.readiness] || u.readiness)})` : ''}`).join(' · ')}</div>` : ''}
+${ch.left.length ? `<div><b style="color:#B45309">−${ch.left.length} left:</b> ${ch.left.map((u) => noLink(unitTag(u))).join(' · ')}</div>` : ''}
+${ch.changed.length ? `<div><b style="color:#1D4ED8">${ch.changed.length} changed:</b> ${ch.changed.map((u) => `${noLink(unitTag(u))} ${esc(u.what)}`).join(' · ')}</div>` : ''}
+<div style="font-size:12px;color:#8A94A6;margin-top:4px">Full updated report below${newKeys.size || chgKeys.size ? ` — units marked <span style="padding:1px 6px;border-radius:999px;background:#16A34A;color:#FFFFFF;font-size:10px;font-weight:800">NEW</span> arrived since then, <span style="padding:1px 6px;border-radius:999px;background:#2563EB;color:#FFFFFF;font-size:10px;font-weight:800">UPDATED</span> changed` : ''}.</div></div>` : ''}
 
 <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border-collapse:collapse;margin-top:10px"><tr>
 ${hero(readyTrucks.length, 'trucks', 'Available to dispatch now', truckPills)}
@@ -118,7 +138,7 @@ ${stat(loadedTl.length, 'LOADED TRAILERS', '#1D4ED8')}${stat(local.length, 'LOCA
 
 ${onLoadEmpty.length ? `<div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:16px;padding:12px 16px;margin-top:14px;font-size:13.5px;line-height:1.55;color:#7C2D12"><b>Check before using:</b> ${onLoadEmpty.map((r) => `${noLink(nm(r))} (trip ${noLink(loadOf(r).trip)})`).join(' · ')} — empty in the yard but still on a load in TruckMate. Close the load and ${onLoadEmpty.length === 1 ? 'it is' : 'they are'} ready.</div>` : ''}
 
-${loadedRows.length ? card('Loaded trailers', loadedRows.length, '#1D4ED8', table(`<tr>${th('TRAILER', '22%')}${th('LOAD')}${th('GOING TO')}${th('DELIVER BY')}</tr>`, loadedRows.map(({ r, l }) => `<tr>${td(`<b style="font-size:15px">${noLink(r.unit)}</b>${r.readiness === 'down' ? `<div>${badge('down', '#FEE2E2', '#991B1B')}</div>` : ''}`)}${td(l ? `Trip ${noLink(l.trip)}` : '<span style="color:#8A94A6">—</span>')}${td(l && l.to ? esc(town(l.to)) : '<span style="color:#8A94A6">—</span>')}${td(l && l.deliverBy ? `<b>${noLink(fmtWhen(l.deliverBy))}</b>` : '<span style="color:#8A94A6">not given</span>', ';white-space:nowrap')}</tr>`).join(''))) : ''}
+${loadedRows.length ? card('Loaded trailers', loadedRows.length, '#1D4ED8', table(`<tr>${th('TRAILER', '22%')}${th('LOAD')}${th('GOING TO')}${th('DELIVER BY')}</tr>`, loadedRows.map(({ r, l }) => `<tr>${td(`<b style="font-size:15px">${noLink(r.unit)}</b>${freshBadge(r)}${r.readiness === 'down' ? `<div>${badge('down', '#FEE2E2', '#991B1B')}</div>` : ''}`)}${td(l ? `Trip ${noLink(l.trip)}` : '<span style="color:#8A94A6">—</span>')}${td(l && l.to ? esc(town(l.to)) : '<span style="color:#8A94A6">—</span>')}${td(l && l.deliverBy ? `<b>${noLink(fmtWhen(l.deliverBy))}</b>` : '<span style="color:#8A94A6">not given</span>', ';white-space:nowrap')}</tr>`).join(''))) : ''}
 
 ${downRows.length ? card('Down', downRows.length, '#DC2626', table(`<tr>${th('UNIT', '22%')}${th('REASON')}${th('DOWN FOR')}</tr>`, downRows.map(({ r, why, note, d, eta }) => { const [bg, fg] = whyColor[why] || whyColor.Other; return `<tr>${td(unitCell(r))}${td(`${badge(why, bg, fg)}${note && !/^update$/i.test(note) ? `<div style="font-size:13px;color:#5B6676;margin-top:5px">${esc(short(note, 60))}</div>` : ''}${eta ? `<div style="font-size:12.5px;color:#1D4ED8;font-weight:700;margin-top:4px">Ready ETA ${esc(fmtWhen(eta))}</div>` : ''}${dvrUnits.has(unitKeyOf(r)) ? `<div style="margin-top:4px">${badge('DVIR open', '#FEE2E2', '#991B1B')}</div>` : ''}`)}${td(`<b style="color:${d.days >= 7 ? '#B91C1C' : d.days >= 3 ? '#B45309' : '#14213D'}">${esc(d.text)}</b>${d.since ? `<div style="font-size:11.5px;color:#8A94A6">since ${esc(d.since)}</div>` : ''}`, ';white-space:nowrap')}</tr>`; }).join('')), 'Longest first · "New today" = first check it showed up down') : ''}
 
@@ -128,18 +148,21 @@ ${hold.length ? card('On hold', hold.length, '#D97706', table('', hold.map((r) =
 
 ${local.length ? card('Local trucks', local.length, '#7E22CE', `<div style="padding:12px 18px 4px">${local.map((r) => pill(r, r.readiness === 'down' ? 'down' : '', false)).join('')}</div>`) : ''}
 
-${unset.length || twice.length ? card('Needs a decision', unset.length, '#64748B', `<div style="padding:12px 18px;font-size:13.5px;line-height:1.6">${unset.length ? `No readiness set: ${unset.map((r) => `<b>${esc(r.unit)}</b>${noteOf(r) && !/^update$/i.test(noteOf(r)) ? ` (${esc(short(noteOf(r), 30))})` : ''}`).join(' · ')}` : ''}${twice.length ? `<div style="color:#B45309;margin-top:6px">On the sheet twice (counted once): ${twice.map((x) => esc(x.key.replace('truck:', 'TK ').replace('trailer:', 'TL '))).join(', ')}</div>` : ''}</div>`) : ''}
+${unset.length || twice.length ? card('Needs a decision', unset.length, '#64748B', `<div style="padding:12px 18px;font-size:13.5px;line-height:1.6">${unset.length ? `No readiness set: ${unset.map((r) => `<b>${esc(r.unit)}</b>${freshBadge(r)}${noteOf(r) && !/^update$/i.test(noteOf(r)) ? ` (${esc(short(noteOf(r), 30))})` : ''}`).join(' · ')}` : ''}${twice.length ? `<div style="color:#B45309;margin-top:6px">On the sheet twice (counted once): ${twice.map((x) => esc(x.key.replace('truck:', 'TK ').replace('trailer:', 'TL '))).join(', ')}</div>` : ''}</div>`) : ''}
 
 <div style="text-align:center;margin:18px 0 6px"><a href="${esc(consoleUrl)}" style="display:inline-block;background:#1D4ED8;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:14px;padding:12px 22px;border-radius:12px">Open the full yard check</a></div>
 <div style="text-align:center;font-size:12px;color:#8A94A6">Jarvis · AI Dispatcher · Florida Beauty Flora</div>
 </div></div>`;
-  const text = [`${test ? 'TEST — ' : ''}YARD CHECK — ${yard}, ${shift.toLowerCase()} check`, `${when} · checked by ${c.by}`, '',
-    `READY TRUCKS (${readyTrucks.length}): ${readyTrucks.map((r) => `${r.unit}${sus(r) ? ` (${sus(r)})` : ''}`).join(', ') || 'none'}`,
-    `READY TRAILERS (${readyTrailers.length}): ${readyTrailers.map((r) => r.unit).join(', ') || 'none'}`,
+  const chText = ch ? [`UPDATE — since the ${sinceWhen} ${c.updates > 1 ? 'update' : 'check'}:`, ...(chN ? [] : ['No units arrived, left or changed.']),
+    ...(ch.arrived.length ? [`+${ch.arrived.length} arrived: ${ch.arrived.map(unitTag).join(', ')}`] : []), ...(ch.left.length ? [`-${ch.left.length} left: ${ch.left.map(unitTag).join(', ')}`] : []),
+    ...(ch.changed.length ? [`${ch.changed.length} changed: ${ch.changed.map((u) => `${unitTag(u)} ${u.what}`).join('; ')}`] : []), ''] : [];
+  const text = [...chText, `${test ? 'TEST — ' : ''}YARD CHECK — ${yard}, ${shift.toLowerCase()} check`, `${when} · checked by ${c.by}`, '',
+    `READY TRUCKS (${readyTrucks.length}): ${readyTrucks.map((r) => `${r.unit}${freshText(r)}${sus(r) ? ` (${sus(r)})` : ''}`).join(', ') || 'none'}`,
+    `READY TRAILERS (${readyTrailers.length}): ${readyTrailers.map((r) => `${r.unit}${freshText(r)}`).join(', ') || 'none'}`,
     ...(onLoadEmpty.length ? [`Check before using (empty, still on a TruckMate load): ${onLoadEmpty.map((r) => `${r.unit} (trip ${loadOf(r).trip})`).join(', ')}`] : []), '',
-    `LOADED TRAILERS (${loadedRows.length}):`, ...loadedRows.map(({ r, l }) => `- ${r.unit}${l ? ` · trip ${l.trip} · ${town(l.to)}${l.deliverBy ? ` · deliver ${fmtWhen(l.deliverBy)}` : ''}` : ''}`), '',
-    `DOWN (${downRows.length}):`, ...downRows.map(({ r, why, note, d, eta }) => `- ${nm(r)} · ${why}${note && !/^update$/i.test(note) ? ` (${note})` : ''} · down ${d.text}${eta ? ` · ready ETA ${fmtWhen(eta)}` : ''}`), '',
-    `On hold: ${hold.map((r) => r.unit).join(', ') || 'none'} · Local trucks: ${local.map((r) => r.unit).join(', ') || 'none'}`,
+    `LOADED TRAILERS (${loadedRows.length}):`, ...loadedRows.map(({ r, l }) => `- ${r.unit}${freshText(r)}${l ? ` · trip ${l.trip} · ${town(l.to)}${l.deliverBy ? ` · deliver ${fmtWhen(l.deliverBy)}` : ''}` : ''}`), '',
+    `DOWN (${downRows.length}):`, ...downRows.map(({ r, why, note, d, eta }) => `- ${nm(r)}${freshText(r)} · ${why}${note && !/^update$/i.test(note) ? ` (${note})` : ''} · down ${d.text}${eta ? ` · ready ETA ${fmtWhen(eta)}` : ''}`), '',
+    `On hold: ${hold.map((r) => `${r.unit}${freshText(r)}`).join(', ') || 'none'} · Local trucks: ${local.map((r) => `${r.unit}${freshText(r)}`).join(', ') || 'none'}`,
     ...(unset.length ? [`No readiness set: ${unset.map((r) => r.unit).join(', ')}`] : []), '', `Full check: ${consoleUrl}`, 'Jarvis · AI Dispatcher'].join('\n');
   return { subject, html, text };
 }

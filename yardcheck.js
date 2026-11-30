@@ -210,7 +210,28 @@ export function checksByDay(list = [], yard, month) {
   for (const d of Object.keys(out)) out[d].sort((a, b) => (a.shift === b.shift ? 0 : a.shift === 'morning' ? -1 : 1));
   return out;
 }
-export const summary = (x) => ({ id: x.id, yard: x.yard, day: x.day, shift: x.shift, by: x.by, at: x.at, updated: x.updated || null, ...x.result.counts,
+// "Update the check" (Nov 30, Nadim: new units come in after the check was sent): what changed between two sends of the same
+// shift — units that arrived, units that left, and units whose readiness or load changed. Pure.
+const READY_WORD = { available: 'Available', assigned: 'Assigned', hold: 'Hold', down: 'Down', oos: 'Out of service' };
+const LOAD_WORD = { loaded: 'loaded', empty: 'empty', partial: 'partial' };
+export function diffCheck(prevRows = [], rows = []) {
+  const key = (r) => `${r.kind}:${norm(r.unit)}`;
+  const was = new Map(prevRows.filter((r) => r && r.here && r.unit).map((r) => [key(r), r]));
+  const now = new Map(rows.filter((r) => r && r.here && r.unit).map((r) => [key(r), r]));
+  const unit = (r) => ({ kind: r.kind, unit: norm(r.unit), readiness: r.readiness || null });
+  const arrived = [...now.values()].filter((r) => !was.has(key(r))).map(unit);
+  const left = [...was.values()].filter((r) => !now.has(key(r))).map(unit);
+  const changed = [];
+  now.forEach((r, k) => {
+    const o = was.get(k); if (!o) return;
+    const what = [];
+    if ((o.readiness || null) !== (r.readiness || null)) what.push(`${READY_WORD[o.readiness] || 'not set'} → ${READY_WORD[r.readiness] || 'not set'}`);
+    if (r.kind === 'trailer' && (o.loaded || null) !== (r.loaded || null)) what.push(`${LOAD_WORD[o.loaded] || 'not marked'} → ${LOAD_WORD[r.loaded] || 'not marked'}`);
+    if (what.length) changed.push({ ...unit(r), what: what.join(' · ') });
+  });
+  return { arrived, left, changed };
+}
+export const summary = (x) => ({ id: x.id, yard: x.yard, day: x.day, shift: x.shift, by: x.by, at: x.at, updated: x.updated || null, updates: x.updates || 0, ...x.result.counts,
   missing: x.result.missing.length, extra: x.result.extra.length, reefer: x.result.reefer.length, damage: x.result.damage.length, unchecked: x.result.unchecked.length,
   observations: (x.result.observations || []).length, readiness: x.result.readiness || null, checkedAt: x.checkedAt || x.at });
 
@@ -324,7 +345,11 @@ export function initYardCheck(app, { requireAuth, db, report, trucks, now = () =
       await db.update(KEY, (cur) => {
         const list = ((cur && cur.list) || []);
         const old = list.find((x) => x.yard === yard && x.day === clock.day && x.shift === shift);
-        saved = { id: old ? old.id : randomBytes(6).toString('hex'), yard, day: clock.day, shift, by: checkedBy || who(req), login: who(req), checkedAt: new Date(checkedMs).toISOString(), at: old ? old.at : at, ...(old ? { updated: at, updatedBy: who(req) } : {}), expected: exp, rows, result };
+        // sent again for the same shift = an update: keep the first send as it went out, and what changed since the last send
+        const upd = old ? { updated: at, updatedBy: who(req), updates: (old.updates || 0) + 1,
+          first: old.first || { by: old.by, checkedAt: old.checkedAt || old.at, at: old.at, rows: old.rows },
+          change: { since: old.updated || old.checkedAt || old.at, ...diffCheck(old.rows, rows) } } : {};
+        saved = { id: old ? old.id : randomBytes(6).toString('hex'), yard, day: clock.day, shift, by: checkedBy || who(req), login: who(req), checkedAt: new Date(checkedMs).toISOString(), at: old ? old.at : at, ...upd, expected: exp, rows, result };
         return { list: [saved, ...list.filter((x) => x !== old)].slice(0, 400) };
       }, { list: [] });
       res.json({ ok: true, check: summary(saved), result });
