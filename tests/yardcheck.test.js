@@ -293,4 +293,5 @@ test('update the check (Nov 30): arrived, left and changed since the last send �
   assert.match(h, /SINCE THE 3:04 PM CHECK/); assert.match(h, /\+1 arrived:<\/b> TK 2403 \(Available\)/); assert.match(h, /TL 7304 empty → loaded/); assert.match(m.text, /^UPDATE — since the 3:04 PM check:/);
   assert.match(yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'n', checkedAt: '2026-11-30T20:33:00Z', rows: now, updates: 2, change: { since: '2026-11-30T20:20:00Z', ...d } }).subject, /^UPDATE 2 — /);
   assert.doesNotMatch(yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'n', checkedAt: '2026-11-30T20:33:00Z', rows: now }).subject, /UPDATE/, 'a first send is not an update');
+  assert.match(yardCheckEmail({ yard: 'MIAMI', shift: 'morning', by: 'n', checkedAt: '2026-11-30T20:33:00Z', rows: now, updates: 1, change: { since: '2026-11-30T20:04:00Z', ...d } }, { test: true }).subject, /^TEST — UPDATE — /, 'a test of an update');
 });

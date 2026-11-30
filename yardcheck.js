@@ -368,7 +368,10 @@ export function initYardCheck(app, { requireAuth, db, report, trucks, now = () =
     try {
       const exp = await expected(yardOf(b.yard));
       const result = compareCheck(exp, rows, String(b.day), unitLoads(await db.get('taTruckMateActive:florida-beauty', { trips: {} }).catch(() => ({ trips: {} }))));
-      const to = await emailCheck({ yard: yardOf(b.yard), shift: b.shift, day: String(b.day), by: `${String(b.by || who(req)).slice(0, 80)} (TEST — not saved)`, checkedAt: new Date(now()).toISOString(), rows, result }, { test: true });
+      // the shift already sent (Nov 30): the test shows the update as it would go — what changed since the last send, NEW / UPDATED
+      const sent = (((await db.get(KEY, { list: [] })) || {}).list || []).find((x) => x.yard === yardOf(b.yard) && x.day === String(b.day) && x.shift === b.shift);
+      const upd = sent ? { updates: (sent.updates || 0) + 1, change: { since: sent.updated || sent.checkedAt || sent.at, ...diffCheck(sent.rows, rows) } } : {};
+      const to = await emailCheck({ yard: yardOf(b.yard), shift: b.shift, day: String(b.day), by: `${String(b.by || who(req)).slice(0, 80)} (TEST — not saved)`, checkedAt: new Date(now()).toISOString(), rows, result, ...upd }, { test: true });
       res.json({ ok: true, to, units: rows.length, counts: result.counts, available: result.readiness.available });
     } catch (e) { res.status(502).json({ error: e.message }); }
   });

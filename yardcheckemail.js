@@ -70,7 +70,7 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
   const oos = rows.filter((r) => r.readiness === 'oos');   // Nov 30: worse than down — not fleet
   const unset = trucks.filter((r) => !r.readiness && !r.localTruck);
   // an update to a check already sent (Nov 30): UPDATE in the subject and a "since the last send" box at the top
-  const ch = !test && c.change ? c.change : null;
+  const ch = c.change || null;   // a test of an update shows it too, marked TEST
   const chN = ch ? ch.arrived.length + ch.left.length + ch.changed.length : 0;
   const unitTag = (u) => `${u.kind === 'trailer' ? 'TL' : 'TK'} ${u.unit}`;
   // Nov 30 (Nadim: "the units added after the previous check visible"): NEW / UPDATED on each unit, everywhere it shows below
@@ -80,7 +80,7 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
   const freshBadge = (r) => { const f = freshOf(r); return f ? `<span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:${f === 'new' ? '#16A34A' : '#2563EB'};color:#FFFFFF;font-size:10.5px;font-weight:800;letter-spacing:.6px;vertical-align:2px">${f === 'new' ? 'NEW' : 'UPDATED'}</span>` : ''; };
   const freshText = (r) => { const f = freshOf(r); return f ? (f === 'new' ? ' (NEW)' : ' (UPDATED)') : ''; };
   const sinceWhen = ch && ch.since ? new Date(ch.since).toLocaleString('en-US', { timeZone: TZ[c.yard] || TZ.MIAMI, hour: 'numeric', minute: '2-digit' }) : '';
-  const subject = `${test ? 'TEST — ' : ch ? `UPDATE${c.updates > 1 ? ` ${c.updates}` : ''} — ` : ''}${yard} · ${shift.toLowerCase()} · READY: ${readyTrucks.length} truck${readyTrucks.length === 1 ? '' : 's'} · ${readyTrailers.length} trailer${readyTrailers.length === 1 ? '' : 's'} · ${down.length} down · ${hold.length} hold`;
+  const subject = `${test ? 'TEST — ' : ''}${ch ? `UPDATE${c.updates > 1 ? ` ${c.updates}` : ''} — ` : ''}${yard} · ${shift.toLowerCase()} · READY: ${readyTrucks.length} truck${readyTrucks.length === 1 ? '' : 's'} · ${readyTrailers.length} trailer${readyTrailers.length === 1 ? '' : 's'} · ${down.length} down · ${hold.length} hold`;
 
   // ── the look (Nov 24, Nadim: "more modern, and all the info shows: ready trucks and trailers, loaded trailers and delivery
   // time, down trucks / trailers with the reason and how long they've been down") — cards, big numbers, clean tables.
@@ -115,7 +115,7 @@ export function yardCheckEmail(c, { dvrUnits = new Set(), consoleUrl = 'https://
 <style>:root{color-scheme:light only;supported-color-schemes:light only}a[x-apple-data-detectors],u + #body a{color:inherit!important;text-decoration:none!important;font:inherit!important}@media (max-width:600px){.stack{display:block!important;width:100%!important;box-sizing:border-box}}</style>
 <div style="max-width:720px;margin:0 auto">
 <div style="background:#0F1B33;border-radius:20px;padding:20px 22px;color:#FFFFFF">
-<div style="font-size:11px;letter-spacing:2px;font-weight:800;color:#8FB0FF">${test ? 'TEST · NOT SAVED · ' : ch ? 'UPDATE · ' : ''}YARD CHECK</div>
+<div style="font-size:11px;letter-spacing:2px;font-weight:800;color:#8FB0FF">${test ? 'TEST · NOT SAVED · ' : ''}${ch ? 'UPDATE · ' : ''}YARD CHECK</div>
 <div style="font-size:24px;font-weight:800;margin-top:4px">${esc(yard)} · ${shift.toLowerCase()}</div>
 <div style="font-size:13px;color:#AFC0DB;margin-top:4px">${noLink(when)} · checked by ${esc(c.by)} · ${trucks.length} trucks · ${trailers.length} trailers on the ground</div></div>
 
