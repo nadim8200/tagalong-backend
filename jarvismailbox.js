@@ -106,9 +106,10 @@ export function initJarvisMailbox(app, { requireAuth, g, db = null, env = proces
       const order = [...all.filter((f) => f !== del), ...(del ? [del] : [])];   // Deleted Items last: it collects what the others delete
       for (const f of order) {
         job.folder = f.displayName;
-        let url = `/mailFolders/${encodeURIComponent(f.id)}/messages?$filter=${encodeURIComponent(`receivedDateTime lt ${cutoff}`)}&$top=50&$select=id,isRead,flag,receivedDateTime,createdDateTime,subject,from,toRecipients,ccRecipients,conversationId,internetMessageId,hasAttachments,body`;
+        // only read emails are asked for (unread ones never come back to fill the first page), so each round starts at the top again
+        let url = `/mailFolders/${encodeURIComponent(f.id)}/messages?$filter=${encodeURIComponent(`receivedDateTime lt ${cutoff} and isRead eq true`)}&$top=50&$select=id,isRead,flag,receivedDateTime,createdDateTime,subject,from,toRecipients,ccRecipients,conversationId,internetMessageId,hasAttachments,body`;
         const seen = new Set();
-        for (let page = 0; page < 500 && url; page += 1) {
+        for (let page = 0; page < 2000 && url; page += 1) {
           const r = await g(url); // eslint-disable-line no-await-in-loop
           const list = (r && r.value) || [];
           let removed = 0;
