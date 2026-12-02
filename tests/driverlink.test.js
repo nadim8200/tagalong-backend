@@ -337,3 +337,19 @@ test('an OC load made from email or by hand: the text and the driver app name it
   const view = await app.call('GET', '/driver/link/:token', { token: r.body.token });
   assert.equal(view.body.loadName, 'OC LOAD TEST-88123');
 });
+
+test('scanned pages + extra photos go up in one request: one submission, one confirmation, one Accounting email (Dec 2)', async () => {
+  const db = fakeDb(); const app = fakeApp();
+  const stored = [];
+  const docs = { enabled: true, storeDocs: async (a) => { stored.push(a); return a.files.map((f, i) => ({ id: String(200 + i) })); }, markDocs: async () => {} };
+  const sentOn = [];
+  const dl = initDriverLinks(app, { requireAuth: () => {}, db, docs, carriers: { addCheckins: async () => {}, setDriverInfo: async () => {} }, onPaperwork: async (...x) => sentOn.push(x), env: {}, fetchFn: null });
+  await dl.overlay('florida-beauty', [{ trip: { tripNumber: '9', powerUnit: 'OC9' }, freightBills: [{ billNumber: 'M5071288' }] }]);
+  const made = await app.call('POST', '/truckmate/oc/:trip/link', { trip: '9' });
+  const page = { mediaType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAD0lEQVR4nGP4jwQYiOMAANuQL9FuRbCyAAAAAElFTkSuQmCC' };
+  const r = await app.call('POST', '/driver/link/:token/docs', { token: made.body.token }, { kind: 'pod', bill: 'M5071288', boxes: '46', scan: true, files: [page, page], photos: [{ mediaType: 'image/jpeg', dataBase64: 'AAAA' }] });
+  await new Promise((ok) => { setTimeout(ok, 5); });
+  assert.equal(r.status, 200); assert.equal(r.body.count, 2, 'the scan PDF + the photo');
+  assert.equal(stored.length, 1); assert.deepEqual(stored[0].files.map((f) => f.filename), ['POD-M5071288-9.pdf', 'POD-M5071288-9-photo-1.jpg']);
+  assert.equal(sentOn.length, 1, 'one email'); assert.deepEqual(sentOn[0][2].docIds, ['200', '201']);
+});
