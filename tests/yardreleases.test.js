@@ -268,3 +268,17 @@ test('two deliveries in one sheet row: each line of the time, city and consignee
   assert.equal(two.destination, 'HIALEAH → POMPANO BEACH, FL');
   assert.equal(list.find((x) => x.trip === '627708').stops, null);
 });
+
+test('a trip on the sheet twice: the row under the newest date wins, whichever comes first on the sheet (Dec 2)', () => {
+  const row = (date, trip, status, time) => ({ sheet: 'MIAMI YARD', row: 1, hub: 'MIAMI', section: 'release', date, time, status, trip, bill: 'B1', trailer: '7317', consignee: 'KEHE', city: 'HIALEAH' });
+  const now = Date.parse('2026-12-02T22:00:00Z');
+  const d3 = { y: 2026, m: 12, d: 3 }; const d2 = { y: 2026, m: 12, d: 2 };
+  const re = buildReleases({ sheets: { miami: [row(d3, '628130', null, '1:30 AM'), row(d2, '628130', 'RELEASE CANCELLED', '5:30 AM')] }, now }).find((x) => x.trip === '628130');
+  assert.equal(re.sourceStatus, null);
+  assert.equal(re.appt.date, '2026-12-03');
+  assert.equal(re.appt.raw, '1:30 AM');
+  assert.notEqual(re.stage, 'cancelled');
+  const cx = buildReleases({ sheets: { miami: [row(d3, '628106', 'RELEASE CANCELLED', '7:00 AM'), row(d2, '628106', 'RESCHEDULED for tomorrow', '7:00 AM')] }, now }).find((x) => x.trip === '628106');
+  assert.equal(cx.stage, 'cancelled');
+  assert.equal(cx.appt.date, '2026-12-03');
+});

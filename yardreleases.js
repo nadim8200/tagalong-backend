@@ -171,7 +171,11 @@ export function buildReleases({ sheets = {}, items = [], trailerHubs = {}, plan 
   const put = (id, rec) => { const cur = out.get(id); out.set(id, cur ? { ...cur, ...Object.fromEntries(Object.entries(rec).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length))), sources: [...cur.sources, ...rec.sources] } : rec); };
   const recent = (d) => !d || (now - Date.UTC(d.y, d.m - 1, d.d) < 7 * DAY && Date.UTC(d.y, d.m - 1, d.d) - now < 21 * DAY);
   const rowSource = (r) => ({ name: r.sheet === 'MIAMI YARD' ? 'Miami yard sheet' : 'Bartow yard sheet', status: r.status || r.inYard || null, row: r.row });
-  for (const r of [...(sheets.miami || []), ...(sheets.bartow || [])]) {
+  // A trip on the sheet more than once (re-released under a newer date, cancelled or rescheduled under an older one): the row under the
+  // newest date wins — its status, time and driver. Same date: the sheet's order, as before (Dec 2).
+  const dms = (r) => (r.date ? Date.UTC(r.date.y, r.date.m - 1, r.date.d) : -Infinity);
+  const rows = [...(sheets.miami || []), ...(sheets.bartow || [])].map((r, i) => [r, i]).sort((x, y) => dms(x[0]) - dms(y[0]) || x[1] - y[1]).map(([r]) => r);
+  for (const r of rows) {
     if (r.section === 'pickup' || !recent(r.date)) continue;
     const it = found(r);
     if (r.sheet === 'BARTOW YARD' && !it && !(history[`${r.trip || ''}|${r.bill || ''}`])) continue;   // a regional load still being planned, not a release
