@@ -189,6 +189,11 @@ test('assign + send: a manual pick is saved and wins; the text goes to the drive
   assert.equal(m.get('taReleaseAssign:florida-beauty')[id].code, '4712');
   assert.equal((await call('POST /truckmate/releases/text-form', { body: { id, code: '4712', phone: '555' } })).code, 400, 'a 10-digit cell');
   assert.match((await call('POST /truckmate/releases/text-form', { body: { id, code: '5008', phone: '3055550102' } })).out.error, /replied STOP/);
+  // erased by hand (Dec 2): off the list for everyone, back with Undo
+  await call('POST /truckmate/releases/hide', { body: { id, hide: true } });
+  assert.ok(!(await call('GET /truckmate/releases', {})).out.releases.some((x) => x.id === id));
+  await call('POST /truckmate/releases/hide', { body: { id, hide: false } });
+  assert.ok((await call('GET /truckmate/releases', {})).out.releases.some((x) => x.id === id));
 });
 
 test('local fleet toggle: any driver can be added to a yard (they show in that yard\'s list), moved, or taken off', async () => {

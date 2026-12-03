@@ -26,6 +26,7 @@ import { yardForCity } from './flzones.js';
 const SITE = 'florida-beauty';
 const ASSIGN = `taReleaseAssign:${SITE}`;   // release id → { code, name, unit, by, at, sent: { at, to, result } } — a manual pick wins over the sheet
 const RESCHED = `taReleaseResched:${SITE}`; // release id → { date, time, note, by, at }: a new redelivery date set in the console (the sheet's stays as written)
+const HIDDEN = `taReleaseHidden:${SITE}`;  // release id → { by, at }: erased by hand in the console (Dec 2) — stays off the list even if the sheet still has it
 const MOVES = `taReleaseMoves:${SITE}`;    // release id → { hub, by, at }: moved to the other yard in the console (Miami ⇄ Central Florida)
 const LINKS = 'taReleaseLinks';
 const FLEET = 'taLocalFleet';               // driver code → { hub | null, name, units, by, at }: dispatch's local-fleet toggles (Driver profiles)             // token → { trip, id, form, exp }: the release form PDF the driver opens from the text
@@ -441,7 +442,8 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
     const trips = items || (((await getBoard(site)) || {}).trips || []);
     const list = buildReleases({ sheets: st, items: trips, trailerHubs: await trailerHubs().catch(() => ({})), plan: (await db.get(`taPlanSheet:${SITE}`, {})) || {},
       history: (await db.get(HISTORY, {})) || {}, finished: (await db.get(`taFinished:${site}`, {})) || {}, assignments: (await db.get(ASSIGN, {})) || {}, fleet: await fleetStore(), resched: (await db.get(RESCHED, {})) || {}, moves: (await db.get(MOVES, {})) || {}, unitLive: await liveUnits().catch(() => null) || (() => null), now: now() });
-    return { list, readAt: st.readAt || null, error: st.error || null };
+    const hidden = (await db.get(HIDDEN, {})) || {};
+    return { list: list.filter((r) => !hidden[r.id]), readAt: st.readAt || null, error: st.error || null };
   }
   let lastKept = 0;
   // the board: a release marker on each load being released (cards), and the history kept
@@ -558,6 +560,17 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
   // the local fleet (Driver profiles toggle): which yard each driver redelivers releases for
   if (app && requireAuth) {
     app.get('/truckmate/local-fleet', requireAuth, async (req, res) => res.json({ yards: HUBS.filter((h) => h.key === 'MIAMI' || h.key === 'BARTOW'), fleet: fleetOf(await fleetStore()) }));
+    // erase a release by hand (Dec 2): { id, hide: true } takes it off the list for everyone; { id, hide: false } brings it back (Undo)
+    app.post('/truckmate/releases/hide', requireAuth, async (req, res) => {
+      if (!enabled) return res.status(503).json({ error: 'Needs the database.' });
+      const b = req.body || {}; const id = String(b.id || '').slice(0, 80);
+      if (!id) return res.status(400).json({ error: 'Which release?' });
+      const who = (req.user && (req.user.name || req.user.email)) || 'dispatch';
+      await db.update(HIDDEN, (cur) => { const c = { ...(cur || {}) }; if (b.hide === false) delete c[id]; else c[id] = { by: who, at: new Date(now()).toISOString() }; for (const k of Object.keys(c)) if (now() - Date.parse(c[k].at) > 60 * DAY) delete c[k]; return c; }, {});
+      const trip = id.split('|')[0];
+      if (log && trip) await log(SITE, trip, { type: 'note', kind: 'release-hide', text: b.hide === false ? 'Release put back on the yard list' : 'Release erased from the yard list', by: who, noThread: true }).catch(() => {});
+      res.json({ ok: true, hidden: b.hide !== false });
+    });
     // Text release form (Dec 2): the release form as the dispatcher edited it, texted to the local driver as a PDF link — to the cell
     // on the form (the console saves a changed cell to the driver's profile first). Assigns the driver too. { id, code, phone, form }
     app.post('/truckmate/releases/text-form', requireAuth, async (req, res) => {
