@@ -21,6 +21,8 @@ import { haversineMi, localToUtcMs } from './watchtower.js';
 import { staffEmail } from './staffmail.js';
 import { randomBytes } from 'crypto';
 import { releasePdf, cleanForm } from './release.js';
+import { releasePng } from './releaseimage.js';
+import { sentByHand } from './training.js';
 import { yardForCity } from './flzones.js';
 
 const SITE = 'florida-beauty';
@@ -322,6 +324,13 @@ export function localOf(r = {}, hub, a = null, fleet = {}) {
   return { ...base, driver: r.localDriver || null, truck: r.localTruck || null, code: r.localDriverId || null, how: r.localDriver ? 'sheet-unmatched' : null };
 }
 
+// The text with the approved release form (Dec 2): who / which load, then the PDF link — the form has everything else. Pure.
+export function releaseFormText(rel, form = {}, link = null) {
+  const f = form || {};
+  const ids = [f.trip || rel.trip ? `Trip ${f.trip || rel.trip}` : null, f.trailer || rel.trailer ? `Trailer ${f.trailer || rel.trailer}` : null, f.fb || rel.bill ? `Bill ${f.fb || rel.bill}` : null].filter(Boolean).join(' · ');
+  return ['Florida Beauty dispatch — your release form (picture attached)', ids, `Also as a PDF: ${link || 'ask dispatch to send it again'}`, 'It has the delivery, appointment and instructions. Text back here with any questions.'].filter(Boolean).join('\n');
+}
+
 // The text the local driver gets: everything for the delivery, and the release form link. Pure.
 export function driverText(rel, form = null, link = null, rcNotes = []) {
   const f = form || {};
@@ -571,9 +580,13 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
       if (log && trip) await log(SITE, trip, { type: 'note', kind: 'release-hide', text: b.hide === false ? 'Release put back on the yard list' : 'Release erased from the yard list', by: who, noThread: true }).catch(() => {});
       res.json({ ok: true, hidden: b.hide !== false });
     });
+    // the release form as the picture the driver will get (the console's "Preview picture") — makes nothing, sends nothing
+    app.post('/truckmate/releases/form-picture', requireAuth, async (req, res) => {
+      try { const png = releasePng(cleanForm((req.body || {}).form || {})); res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }); res.end(png); } catch (e) { res.status(500).json({ error: 'Could not make the picture.' }); }
+    });
     // Text release form (Dec 2): the release form as the dispatcher edited it, texted to the local driver as a PDF link — to the cell
     // on the form (the console saves a changed cell to the driver's profile first). Assigns the driver too. { id, code, phone, form }
-    app.post('/truckmate/releases/text-form', requireAuth, async (req, res) => {
+    app.post('/truckmate/releases/text-form', requireAuth, sentByHand, async (req, res) => {   // the dispatcher approves and sends it: their own text, live in training too (Nov 20)
       if (!enabled) return res.status(503).json({ error: 'Needs the database.' });
       const b = req.body || {}; const id = String(b.id || '');
       const who = (req.user && (req.user.name || req.user.email)) || 'dispatch';
@@ -587,9 +600,14 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
         if (((await db.get('taSmsOptOut', {})) || {})[to]) return res.status(400).json({ error: `${d.name} replied STOP — texts are off for that number.` });
         if (!sendSms) return res.status(503).json({ error: 'Texting isn\'t connected.' });
         const form = cleanForm({ ...(b.form || {}), trip: rel.trip || (b.form || {}).trip || '' });
-        const m = await message(rel, d, true, form);
-        const r = await sendSms({ to, text: m.text });
-        const sent = { at: new Date(now()).toISOString(), to, held: !!(r && r.id === 'training'), by: who, link: !!m.link, form: true };
+        const m0 = await message(rel, d, true, form);
+        // what the driver gets is the approved release form (Dec 2): a short text, the PDF link the main thing
+        const m = { ...m0, text: releaseFormText(rel, form, m0.link) };
+        // the form as a picture in the text (MMS); if the picture can't go, the text still goes with the PDF link
+        let r; let pic = false;
+        try { r = await sendSms({ to, text: m.text, attachments: [{ name: `Release-${rel.trip || 'form'}.png`, contentType: 'image/png', bytes: releasePng(form) }] }); pic = !!(r && (r.mms || r.id === 'training')); }
+        catch (e) { console.warn('[release picture]', e.message); r = await sendSms({ to, text: m.text }); }
+        const sent = { at: new Date(now()).toISOString(), to, held: !!(r && r.id === 'training'), by: who, link: !!m.link, form: true, picture: pic };
         if (log && rel.trip) await log(SITE, rel.trip, { type: 'text', kind: 'release-local', to, text: m.text, by: `${who} (release form to ${d.name})`, held: sent.held }).catch(() => {});
         await db.update(ASSIGN, (cur) => { const c = { ...(cur || {}) }; const had = c[id] && c[id].code === d.code ? c[id] : null; c[id] = { code: d.code, name: d.name, unit: (had && had.unit) || d.units[0] || null, by: (had && had.by) || who, at: (had && had.at) || sent.at, sent }; return c; }, {});
         res.json({ ok: true, driver: d.name, sent, text: m.text });

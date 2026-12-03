@@ -120,7 +120,7 @@ export function initRingCentral(app, { requireAuth, db, pool, env = process.env 
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+        ...(typeof FormData !== 'undefined' && init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),   // a picture message sets its own multipart type
         ...(init.headers || {}),
       },
     });
@@ -269,7 +269,8 @@ export function initRingCentral(app, { requireAuth, db, pool, env = process.env 
   const held = new Map();
   const heldKey = (to, text) => `${String(to || '').replace(/\D+/g, '').slice(-10)}|${String(text || '').trim().slice(0, 80)}`;
   const wasHeld = (to, text) => { const at = held.get(heldKey(to, text)); return !!at && Date.now() - at < 10 * 60000; };
-  async function sendSms(owner, { to, text: raw, from, allowOptedOut = false, sign = true, by = null }) {
+  // attachments (Dec 2): [{ name, contentType, bytes }] → sent as a picture message (MMS) with the text; up to 1.5 MB in all
+  async function sendSms(owner, { to, text: raw, from, allowOptedOut = false, sign = true, by = null, attachments = null }) {
     const text = sign ? signText(raw, by || await signerName()) : raw;
     // Anyone who replied STOP gets nothing from any part of the app until START.
     if (!allowOptedOut && db && db.enabled) {
@@ -291,6 +292,14 @@ export function initRingCentral(app, { requireAuth, db, pool, env = process.env 
     const cfg = via === owner ? own : await configFor('__shared');
     const fromNumber = from || (cfg && cfg.fromNumber) || (via === '__shared' ? await autoFrom().catch(() => null) : null);
     if (!fromNumber) throw new Error('No RingCentral from-number configured.');
+    const pics = (Array.isArray(attachments) ? attachments : []).filter((a) => a && a.bytes && a.bytes.length).slice(0, 4);
+    if (pics.length) {
+      const fd = new FormData();
+      fd.append('request', new Blob([JSON.stringify({ from: { phoneNumber: fromNumber }, to: [{ phoneNumber: to }], text })], { type: 'application/json' }));
+      for (const a of pics) fd.append('attachment', new Blob([a.bytes], { type: a.contentType || 'image/png' }), a.name || 'picture.png');
+      const mms = await rcFetch(via, '/restapi/v1.0/account/~/extension/~/mms', { method: 'POST', body: fd });
+      return { ok: true, id: mms.id, status: mms.messageStatus, from: fromNumber, to, mms: true };
+    }
     const out = await rcFetch(via, '/restapi/v1.0/account/~/extension/~/sms', {
       method: 'POST',
       body: JSON.stringify({

@@ -183,7 +183,9 @@ test('assign + send: a manual pick is saved and wins; the text goes to the drive
   sms.length = 0;
   const tf = await call('POST /truckmate/releases/text-form', { body: { id, code: '4712', phone: '(786) 555-0199', form: { truck: '605', trailer: '262045', hub: 'MIAMI', comments: 'Use door 4', stops: [{ consignee: 'KEHE EDITED', city: 'HIALEAH', state: 'FL' }] } } });
   assert.equal(tf.code, 200); assert.equal(sms.length, 1); assert.equal(sms[0].to, '7865550199');
-  assert.match(sms[0].text, /KEHE EDITED/); assert.equal(tf.out.sent.form, true);
+  assert.match(sms[0].text, /^Florida Beauty dispatch — your release form \(picture attached\)\nTrip 627177 · Trailer 262045 · Bill B180996\nAlso as a PDF: https:\/\/\S+\.pdf/); assert.equal(tf.out.sent.form, true);
+  assert.equal(sms[0].attachments[0].contentType, 'image/png'); assert.equal(sms[0].attachments[0].bytes.slice(1, 4).toString(), 'PNG', 'the form goes as a picture');
+  assert.equal(tf.out.sent.picture, true);
   const tok2 = sms[0].text.match(/release-form\/([0-9a-f]+)\.pdf/)[1];
   assert.equal(m.get('taReleaseLinks')[tok2].form.comments, 'Use door 4', 'the PDF is the edited form');
   assert.equal(m.get('taReleaseAssign:florida-beauty')[id].code, '4712');
