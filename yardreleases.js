@@ -584,6 +584,17 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
     app.post('/truckmate/releases/form-picture', requireAuth, async (req, res) => {
       try { const png = releasePng(cleanForm((req.body || {}).form || {})); res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }); res.end(png); } catch (e) { res.status(500).json({ error: 'Could not make the picture.' }); }
     });
+    // a test of the release form picture (Dec 2): the form as a picture message to a number dispatch types (their own cell) —
+    // the same picture and MMS path as Text release form, but it assigns nobody and logs nothing on the load. { form, to }
+    app.post('/truckmate/releases/test-picture', requireAuth, sentByHand, async (req, res) => {
+      const b = req.body || {}; const to = last10(b.to);
+      if (to.length !== 10) return res.status(400).json({ error: 'Enter a 10-digit cell.' });
+      if (!sendSms) return res.status(503).json({ error: 'Texting isn\'t connected.' });
+      const form = cleanForm(b.form || {});
+      const text = `TEST — ${releaseFormText({ trip: form.trip, trailer: form.trailer, bill: form.fb }, form, '(the PDF link goes here)')}`;
+      try { const r = await sendSms({ to, text, attachments: [{ name: `Release-${form.trip || 'test'}.png`, contentType: 'image/png', bytes: releasePng(form) }] }); res.json({ ok: true, picture: !!(r && r.mms), id: (r && r.id) || null, held: !!(r && r.id === 'training') }); }
+      catch (e) { res.status(502).json({ error: e.message, picture: false }); }
+    });
     // Text release form (Dec 2): the release form as the dispatcher edited it, texted to the local driver as a PDF link — to the cell
     // on the form (the console saves a changed cell to the driver's profile first). Assigns the driver too. { id, code, phone, form }
     app.post('/truckmate/releases/text-form', requireAuth, sentByHand, async (req, res) => {   // the dispatcher approves and sends it: their own text, live in training too (Nov 20)
