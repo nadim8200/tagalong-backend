@@ -15,7 +15,7 @@ const setup = ({ live = false, appResult = { sent: true, via: 'app (push)' }, do
   const db = mem(); const app = fakeApp(); const sent = []; const appPhones = []; let t = Date.parse('2026-11-04T15:00:00Z');
   const comms = { log: async () => {} };
   const driverLinks = { messageDriver: async (site, trip, text, by, opts = {}) => { sent.push(['app', trip, text, by, ...((opts.docIds || []).length ? [opts.docIds] : [])]); appPhones.push(opts.phones); return appResult; } };
-  const ringcentral = { configFor: async () => (live ? { fromNumber: '+17867233912' } : {}), sendSms: async (o, m) => { sent.push(['sms', m.to, m.text, m.by]); return { id: 'm1', status: 'Queued' }; }, wasHeld: (to, text) => /^HELD/.test(String(text)) };
+  const ringcentral = { configFor: async () => (live ? { fromNumber: '+17867233912' } : {}), sendSms: async (o, m) => { if (m.attachments && /FAILPIC/.test(m.text)) throw new Error('MMS not allowed'); sent.push(['sms', m.to, m.text, m.by, ...(m.attachments ? [m.attachments.map((x) => [x.name, x.contentType])] : [])]); return { id: 'm1', status: 'Queued' }; }, wasHeld: (to, text) => /^HELD/.test(String(text)) };
   const inbox = initMessages(app, { requireAuth: () => {}, db, getBoard: async () => ({ trips: BOARD }), activity: { lookup: async (p) => (String(p).endsWith('0199') ? { role: 'driver', name: 'Ana Diaz' } : { role: 'unknown' }) }, ringcentral, driverLinks, comms, docs, now: () => t });
   return { db, app, sent, appPhones, inbox, at: (ms) => { t = ms; } };
 };
@@ -140,7 +140,7 @@ test('a truck search offers its team drivers as one group; the same group is reu
   assert.equal(b.body.existing, true); assert.equal(a.body.thread.id, b.body.thread.id);
 });
 
-test('pictures and PDFs: stored, sent with the app message, shown on the thread; by text as links; a photo-only message is fine', async () => {
+test('pictures and PDFs: stored, sent with the app message, shown on the thread; by text the picture itself (a PDF as a link); a photo-only message is fine', async () => {
   const stored = [];
   const docs = { storeDocs: async ({ kind, files }) => { stored.push([kind, files.map((f) => f.filename)]); return files.map((f, i) => ({ id: 500 + i, fileIndex: i })); } };
   const h = setup({ docs });
@@ -154,10 +154,15 @@ test('pictures and PDFs: stored, sent with the app message, shown on the thread;
   assert.equal(list[0].last.text, '📎 2 attachments');
   const live = setup({ live: true, docs });
   const sms = await call(live.app, 'POST /truckmate/messages/send', GEO, { body: { phone: '7865551234', text: 'hi', files, via: 'sms', clientId: 'f-2' } });
-  // Nov 26: by text too — the text carries a link to each picture / PDF (picture texts aren't set up), and the link opens it
+  // Dec 2: by text the picture goes as the picture itself (MMS); a PDF still goes as a link that opens it
   assert.equal(sms.code, 200);
   const smsSent = live.sent.find((x) => x[0] === 'sms');
-  assert.match(smsSent[2], /^hi\n📷 Picture: https:\/\/tagalong-backend-fdzx\.onrender\.com\/m\/f\/\S+\n📄 File: https:\/\/\S+$/);
+  assert.match(smsSent[2], /^hi\n📄 File: https:\/\/tagalong-backend-fdzx\.onrender\.com\/m\/f\/\S+$/);
+  assert.deepEqual(smsSent[4], [['door.jpg', 'image/jpeg']]);
+  // the picture message is refused → the same text goes with a link for the picture too
+  const fb = await call(live.app, 'POST /truckmate/messages/send', GEO, { body: { phone: '7865551234', text: 'FAILPIC', files, via: 'sms', clientId: 'f-3' } });
+  assert.equal(fb.code, 200);
+  assert.match(live.sent.filter((x) => x[0] === 'sms').at(-1)[2], /^FAILPIC\n📷 Picture: https:\/\/\S+\n📄 File: https:\/\/\S+$/);
   assert.equal(sms.body.message.text, 'hi'); assert.equal(sms.body.message.files.length, 2);
   // a driver's photo from the app lands on the thread with its file
   await h.inbox.fromApp('626200', { type: 'reply', from: 'driver app', by: 'Ana Diaz (app)', text: 'Seal [1 photo]', docIds: ['777'], extId: 'p1' });

@@ -402,8 +402,24 @@ export function initMessages(app, { requireAuth, db, getBoard = null, activity =
         // the attachments are stored first (PDF or pictures, 14 MB each); the message carries their ids
         const stored = upload.length ? await docs.storeDocs({ site: SITE, kind: 'message', trip: null, files: upload.map((f) => ({ filename: String(f.filename || '').slice(0, 200), mediaType: String(f.mediaType || ''), dataBase64: String(f.dataBase64 || '') })), by }) : [];
         const files = stored.map((d, i) => ({ id: String(d.id), name: String((upload[d.fileIndex != null ? d.fileIndex : i] || {}).filename || '').slice(0, 120) || null, type: String((upload[d.fileIndex != null ? d.fileIndex : i] || {}).mediaType || '') || null }));
-        // a picture or PDF by text (Nov 26): picture texts (MMS) aren't set up, so the text carries a link that opens it — no login, 30 days
-        const smsText = via === 'sms' && files.length ? [text, ...files.map((f) => `${/^image\//.test(f.type || '') ? '📷 Picture' : '📄 File'}: ${fileLink(f.id)}`)].filter(Boolean).join('\n') : text;
+        // a picture by text goes as the picture itself (MMS, Dec 2 — the company line sends them): JPEG / PNG / GIF up to 1.4 MB in all.
+        // A PDF, another kind of file or anything past that size still goes as a link that opens it — no login, 30 days.
+        const bytesOf = (f) => { const u = upload[files.indexOf(f)] || {}; return Buffer.from(String(u.dataBase64 || ''), 'base64'); };
+        let room = 1.4 * 1024 * 1024;
+        const pics = via === 'sms' ? files.filter((f) => { if (!/^image\/(jpe?g|png|gif)$/i.test(f.type || '')) return false; const n = bytesOf(f).length; if (!n || n > room) return false; room -= n; return true; }) : [];
+        const attachments = pics.map((f) => ({ name: f.name || 'picture.jpg', contentType: f.type, bytes: bytesOf(f) }));
+        const linkText = (list) => (via === 'sms' && list.length ? [text, ...list.map((f) => `${/^image\//.test(f.type || '') ? '📷 Picture' : '📄 File'}: ${fileLink(f.id)}`)].filter(Boolean).join('\n') : text);
+        const smsText = linkText(files.filter((f) => !pics.includes(f)));
+        // one person's text: the pictures ride on the first part; if the picture message fails, the same text goes with links instead
+        const textTo = async (to) => {
+          const parts = smsParts(smsText || '📷'); let r = null;
+          if (attachments.length) {
+            try { r = await ringcentral.sendSms('__shared', { to, text: parts[0], by, attachments }); for (const part of parts.slice(1)) r = await ringcentral.sendSms('__shared', { to, text: part, by }); return r; } // eslint-disable-line no-await-in-loop
+            catch (e) { if (e && e.optedOut) throw e; console.warn('[messages] picture text:', e.message); for (const part of smsParts(linkText(files))) r = await ringcentral.sendSms('__shared', { to, text: part, by }); return r; } // eslint-disable-line no-await-in-loop
+          }
+          for (const part of parts) r = await ringcentral.sendSms('__shared', { to, text: part, by }); // eslint-disable-line no-await-in-loop
+          return r;
+        };
         if (via === 'app') {
           const k = `${can.app.trip}|${text || `📎 ${files.length === 1 ? 'A file' : `${files.length} files`} from dispatch`}`; appSending.set(k, now());
           // the load's drivers' cells, so training mode can let approved drivers' messages through
@@ -422,7 +438,7 @@ export function initMessages(app, { requireAuth, db, getBoard = null, activity =
           const l = loads.find((x) => x.trip === t.trip);
           const res2 = [];
           for (const mbr of t.members || []) {
-            try { let r = null; for (const part of smsParts(smsText)) r = await ringcentral.sendSms('__shared', { to: mbr.phone, text: part, by }); res2.push(r && r.id === 'training' ? 'held' : 'sent'); if (comms && comms.log) await comms.log(SITE, l ? l.trip : null, { type: 'text', kind: 'custom', to: mbr.phone, text, by, group: t.id }).catch(() => {}); } // eslint-disable-line no-await-in-loop
+            try { const r = await textTo(mbr.phone); res2.push(r && r.id === 'training' ? 'held' : 'sent'); if (comms && comms.log) await comms.log(SITE, l ? l.trip : null, { type: 'text', kind: 'custom', to: mbr.phone, text, by, group: t.id }).catch(() => {}); } // eslint-disable-line no-await-in-loop
             catch (e) { res2.push(`failed for ${mbr.name || mbr.phone}: ${e.message}`); }
           }
           await noteLastText((t.members || []).filter((mbr, i) => !/^failed/.test(res2[i] || '')).map((mbr) => mbr.phone), t.id);
@@ -431,7 +447,7 @@ export function initMessages(app, { requireAuth, db, getBoard = null, activity =
           status = res2.every((x) => x === 'held') ? 'held' : 'sent';
           note = `texted each person (${res2.length - bad.length} of ${res2.length})${bad.length ? ` · ${bad.join(' · ')}` : ''}`;
         } else {
-          let r = null; for (const part of smsParts(smsText)) r = await ringcentral.sendSms('__shared', { to: t.phone, text: part, by }); // eslint-disable-line no-await-in-loop
+          const r = await textTo(t.phone);
           status = r && r.id === 'training' ? 'held' : 'sent';
           note = r && r.status ? String(r.status) : null;
           if (comms && comms.log) { const l = loads.find((x) => x.drivers.some((d) => d.phone === t.phone)); await comms.log(SITE, l ? l.trip : null, { type: 'text', kind: 'custom', to: t.phone, text, by, inboxId: clientId }).catch(() => {}); }
