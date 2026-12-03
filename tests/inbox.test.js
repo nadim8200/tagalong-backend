@@ -16,6 +16,10 @@ test('matchEmail: trip, bill, rate-con load number, truck/trailer words, thread'
   // a bare short number is not enough; a longer number containing the trip is not a match
   assert.deepEqual(matchEmail({ subject: 'hi', text: 'call me at 2403 or ref 99001349' }, items), []);
   assert.deepEqual(matchEmail({ subject: 'Re: thanks', text: 'ok' }, items, { threadTrips: ['900098'] }).map((m) => m.trip), ['900098']);
+  // a dispatch table: truck + driver IDs with no "truck" word (Dec 3, the 4562 rescue email); one bare number alone is not enough
+  const team = [{ trip: { tripNumber: '628349', powerUnit: '4562', trailer: '7328', driver: '8598', driver2: '9807' } }];
+  assert.deepEqual(matchEmail({ subject: 'Re: truck stopped', text: 'We sent this team to rescue this load.\n4562\n18106\n36F\nDANIEL FRAGOZO (9807)\nRODOLFO MEDINA (8598)\nDANIEL FRAGOZO - 305-874-9805' }, team).map((m) => m.trip), ['628349']);
+  assert.deepEqual(matchEmail({ subject: 'hi', text: 'ETA 4562 miles, call 305-874-8598' }, team), []);
 });
 
 test('htmlToText + newPart drop markup and quoted history', () => {

@@ -116,7 +116,8 @@ export function loadKeys(item) {
   const refs = [...new Set([...refs0, ...refs0.map((x) => x.replace(/^[A-Za-z]+[-#\s]*/, '')).filter((x) => /^\d{5,}$/.test(x))])];
   const units = [t.powerUnit, item && item._oc && item._oc.truck].map(norm).filter((x) => x.length >= 3);
   const trailers = [t.trailer, t.trailer2, item && item._oc && item._oc.trailer].map(norm).filter((x) => x.length >= 3);
-  return { trip, strong: [trip, ...bills, ...refs].filter((x) => x && x.length >= 4), units, trailers };
+  const drivers = [t.driver, t.driver2].map(norm).filter((x) => /^\d{3,}$/.test(x));
+  return { trip, strong: [trip, ...bills, ...refs].filter((x) => x && x.length >= 4), units, trailers, drivers };
 }
 
 // Which loads an email is about. Pure. Strong numbers anywhere; truck/trailer
@@ -132,6 +133,11 @@ export function matchEmail({ subject, text }, items, { threadTrips = [] } = {}) 
     for (const u of k.units) if (new RegExp(`\\b(truck|unit|tractor|tk|trk)\\s*#?\\s*${esc(u)}\\b`, 'i').test(hay)) { add(k.trip, `truck ${u}`); break; }
     if (found.has(k.trip)) continue;
     for (const u of k.trailers) if (new RegExp(`\\b(trailer|tl|trl|reefer)\\s*#?\\s*${esc(u)}\\b`, 'i').test(hay)) { add(k.trip, `trailer ${u}`); break; }
+    if (found.has(k.trip)) continue;
+    // Dec 3: dispatch tables ("4562 | 18106 | DANIEL FRAGOZO (9807)") carry the numbers with no "truck" / "trailer" word.
+    // Two of the load's own numbers (truck, trailer, driver IDs) standing alone is enough; one alone is not.
+    const bare = [...new Set([...k.units, ...k.trailers, ...k.drivers])].filter((u) => /\d{3,}/.test(u) && new RegExp(`(^|[^A-Za-z0-9.:/-])${esc(u)}([^A-Za-z0-9.:/-]|$)`, 'i').test(hay));
+    if (bare.length >= 2) add(k.trip, `numbers ${bare.slice(0, 3).join(' + ')}`);
   }
   for (const t of threadTrips) add(t, 'same email thread');
   return [...found.entries()].map(([trip, why]) => ({ trip, why }));
