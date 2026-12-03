@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dvrUnit, loadsOfUnit, whereIs, dueReminders, reminderMessage, initYardDvr } from '../yarddvr.js';
+import { dvrUnit, loadsOfUnit, whereIs, dueReminders, reminderMessage, initYardDvr, nearestYard, gpsNear } from '../yarddvr.js';
 
 const NOW = Date.parse('2026-11-23T03:00:00Z');
 const R = { id: 'd1', at: '2026-11-22T15:00:00Z', by: 'Ferney Urrego', part: 'reefer', category: 'reefer', text: 'Reefer cycling off at night', truck: '4504', trailer: '18094', trip: '627656', status: 'open' };
@@ -47,4 +47,40 @@ test('the routes: open list with location and next load; Completed moves it (who
   const done = (await call('GET /truckmate/yard-dvrs', { query: { status: 'completed' } })).body.dvrs;
   assert.equal(done[0].completedBy, 'Nadim'); assert.equal(done[0].completedNote, 'Replaced the door seal');
   assert.equal((await call('POST /truckmate/yard-dvrs/:id/complete', { params: { id: 'nope' } })).status, 404);
+});
+
+test('live GPS: about an hour from a yard, once per approach (Dec 3 yard notes)', () => {
+  const T = Date.parse('2026-12-03T18:00:00Z');
+  assert.equal(nearestYard(25.7947, -80.3099).key, 'MIAMI');
+  assert.equal(nearestYard(27.9, -81.8).key, 'BARTOW');
+  const far = { lat: 27.0, lng: -80.2, gpsAt: new Date(T).toISOString() };        // ~ 2.5 h north of Miami
+  const near = { lat: 26.35, lng: -80.15, gpsAt: new Date(T).toISOString() };     // Boca: under an hour
+  let g = gpsNear(far, undefined, { now: T }); assert.equal(g.fire, null); assert.equal(g.state.armed, true);
+  g = gpsNear(near, g.state, { now: T }); assert.equal(g.fire.yard, 'Miami yard'); assert.ok(g.fire.miles > 20 && g.fire.miles < 60); assert.ok(g.fire.minutes <= 60);
+  assert.equal(gpsNear(near, g.state, { now: T }).fire, null, 'once');
+  assert.equal(gpsNear(near, undefined, { now: T }).fire, null, 'noted while already close: waits for the next trip down');
+  assert.equal(gpsNear({ ...near, gpsAt: new Date(T - 3 * 3600000).toISOString() }, { armed: true }, { now: T }).fire, null, 'stale GPS');
+  assert.equal(gpsNear({ lat: 25.795, lng: -80.31, gpsAt: new Date(T).toISOString() }, { armed: true }, { now: T }).fire, null, 'at the yard');
+});
+
+test('yard note route + the live-GPS reminder text says what and how far', async () => {
+  const T = Date.parse('2026-12-03T18:00:00Z');
+  const s = {};
+  const db = { enabled: true, get: async (k, d) => (k in s ? JSON.parse(JSON.stringify(s[k])) : d), set: async (k, v) => { s[k] = v; }, update: async (k, f, d) => (s[k] = f(k in s ? JSON.parse(JSON.stringify(s[k])) : d)) };
+  const routes = {}; const app = { get: (p, ...h) => { routes[`GET ${p}`] = h.pop(); }, post: (p, ...h) => { routes[`POST ${p}`] = h.pop(); } };
+  let pos = { lat: 27.0, lng: -80.2 };
+  const texts = []; const mails = [];
+  const d = initYardDvr(app, { requireAuth: () => {}, db, getBoard: async () => ({ trips: [] }), getFleet: async () => ({ trucks: [{ unit: '4562', ...pos, location: 'I-95, Boca Raton, FL', speedMph: 64, gpsAt: new Date(T).toISOString() }] }), hubOf: () => null, env: { NODE_ENV: 'test' }, now: () => T, sendMail: async (m) => mails.push(m), sendText: async (o) => texts.push(o) });
+  const call = async (key, body) => { const out = {}; const res = { status(c) { out.status = c; return this; }, json(j) { out.body = j; } }; await routes[key]({ query: {}, params: {}, body, user: { name: 'Nadim' } }, res); return out; };
+  assert.equal((await call('POST /truckmate/yard-dvrs/note', { kind: 'truck', unit: '4562', text: '' })).status, 400);
+  const r = await call('POST /truckmate/yard-dvrs/note', { kind: 'truck', unit: 'TK 4562', text: 'Check the fifth wheel and the left drive tires' });
+  assert.equal(r.body.dvrs[0].title, 'Truck 4562 · Yard note'); assert.equal(r.body.dvrs[0].source, 'dispatch');
+  assert.deepEqual(await d.remind(), [], 'far: arms only');
+  pos = { lat: 26.35, lng: -80.15 };
+  assert.equal((await d.remind()).length, 1);
+  assert.equal(texts[0].to, '3055040711');
+  assert.match(texts[0].text, /Truck 4562 · Yard note — about \d+ mi \/ \d+ min from the Miami yard/);
+  assert.match(texts[0].text, /fifth wheel/); assert.match(texts[0].text, /noted by Nadim/); assert.match(texts[0].text, /I-95, Boca Raton, FL, 64 mph/);
+  assert.match(mails[0].subject, /^Yard reminder/);
+  assert.deepEqual(await d.remind(), [], 'once');
 });
