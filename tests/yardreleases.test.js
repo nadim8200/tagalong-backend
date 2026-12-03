@@ -179,6 +179,16 @@ test('assign + send: a manual pick is saved and wins; the text goes to the drive
   const pick = await call('POST /truckmate/releases/assign', { body: { id, code: '0243' } });
   assert.deepEqual([pick.out.driver, pick.out.unit], ['Herlan Quintana', '987']);
   assert.deepEqual([just.out.driver, just.out.unit, just.out.sent], ['Jose Garcia', '934', null]);
+  // Text release form (Dec 2): the form as edited goes in the PDF link, to the cell typed on it, and assigns the driver
+  sms.length = 0;
+  const tf = await call('POST /truckmate/releases/text-form', { body: { id, code: '4712', phone: '(786) 555-0199', form: { truck: '605', trailer: '262045', hub: 'MIAMI', comments: 'Use door 4', stops: [{ consignee: 'KEHE EDITED', city: 'HIALEAH', state: 'FL' }] } } });
+  assert.equal(tf.code, 200); assert.equal(sms.length, 1); assert.equal(sms[0].to, '7865550199');
+  assert.match(sms[0].text, /KEHE EDITED/); assert.equal(tf.out.sent.form, true);
+  const tok2 = sms[0].text.match(/release-form\/([0-9a-f]+)\.pdf/)[1];
+  assert.equal(m.get('taReleaseLinks')[tok2].form.comments, 'Use door 4', 'the PDF is the edited form');
+  assert.equal(m.get('taReleaseAssign:florida-beauty')[id].code, '4712');
+  assert.equal((await call('POST /truckmate/releases/text-form', { body: { id, code: '4712', phone: '555' } })).code, 400, 'a 10-digit cell');
+  assert.match((await call('POST /truckmate/releases/text-form', { body: { id, code: '5008', phone: '3055550102' } })).out.error, /replied STOP/);
 });
 
 test('local fleet toggle: any driver can be added to a yard (they show in that yard\'s list), moved, or taken off', async () => {

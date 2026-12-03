@@ -116,3 +116,11 @@ test('breakdown updates (Nov 26): dispatch and driver write on the same card; ev
   assert.deepEqual(pushed.slice(-2), [['dispatch', 'Called Michelin, case 88213'], ['driver', 'Tech is here']]);
   assert.equal((await rcs.addNote(rc.id, ' ', { by: 'x' })).error, 'Write the update first.');
 });
+
+test('the cell dispatch set to text (Dec 2) goes first — over Samsara — unless the driver changed their own later', () => {
+  const sam = [{ code: '4712', name: 'Leandro Pineda', phone: '3055550101' }];
+  const d = (profiles, self = {}) => mergeRoster(sam, profiles, {}, self)[0];
+  assert.equal(d({ 4712: { phones: [{ number: '7865550199' }], textCell: '7865550199', textCellAt: '2026-12-02T20:00:00Z' } }).phone, '7865550199');
+  assert.equal(d({}).phone, '3055550101');
+  assert.equal(d({ 4712: { phones: [], textCell: '7865550199', textCellAt: '2026-12-02T20:00:00Z' } }, { 4712: { phones: [{ number: '3055550177' }], updatedAt: '2026-12-02T21:00:00Z' } }).phone, '3055550177', 'the driver\'s own newer change wins');
+});

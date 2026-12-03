@@ -469,8 +469,8 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
     const out = phone ? !!((await db.get('taSmsOptOut', {})) || {})[last10(phone)] : false;
     return { phone: phone ? String(phone) : null, optedOut: out, name: d ? d.name : null };
   }
-  async function message(rel, driver, withLink) {
-    const ff = rel.trip ? await formFor(rel.trip).catch(() => null) : null;
+  async function message(rel, driver, withLink, formNow = null) {
+    const ff = formNow ? { form: formNow, sent: true } : rel.trip ? await formFor(rel.trip).catch(() => null) : null;
     const items = (((await getBoard(SITE)) || {}).trips || []);
     const it = items.find((x) => tripNo(x) === rel.trip);
     const rc = (it && it._ratecon && (it._ratecon.data || it._ratecon)) || {};
@@ -558,6 +558,30 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
   // the local fleet (Driver profiles toggle): which yard each driver redelivers releases for
   if (app && requireAuth) {
     app.get('/truckmate/local-fleet', requireAuth, async (req, res) => res.json({ yards: HUBS.filter((h) => h.key === 'MIAMI' || h.key === 'BARTOW'), fleet: fleetOf(await fleetStore()) }));
+    // Text release form (Dec 2): the release form as the dispatcher edited it, texted to the local driver as a PDF link — to the cell
+    // on the form (the console saves a changed cell to the driver's profile first). Assigns the driver too. { id, code, phone, form }
+    app.post('/truckmate/releases/text-form', requireAuth, async (req, res) => {
+      if (!enabled) return res.status(503).json({ error: 'Needs the database.' });
+      const b = req.body || {}; const id = String(b.id || '');
+      const who = (req.user && (req.user.name || req.user.email)) || 'dispatch';
+      try {
+        const rel = (await current()).list.find((r) => r.id === id);
+        if (!rel) return res.status(404).json({ error: 'That release isn\'t on the list any more.' });
+        const d = localsFor(rel.hub, await fleetStore()).find((x) => x.code === String(b.code || ''));
+        if (!d) return res.status(400).json({ error: 'Pick the local driver first.' });
+        const to = last10(b.phone);
+        if (to.length !== 10) return res.status(400).json({ error: 'Enter the driver\'s 10-digit cell.' });
+        if (((await db.get('taSmsOptOut', {})) || {})[to]) return res.status(400).json({ error: `${d.name} replied STOP — texts are off for that number.` });
+        if (!sendSms) return res.status(503).json({ error: 'Texting isn\'t connected.' });
+        const form = cleanForm({ ...(b.form || {}), trip: rel.trip || (b.form || {}).trip || '' });
+        const m = await message(rel, d, true, form);
+        const r = await sendSms({ to, text: m.text });
+        const sent = { at: new Date(now()).toISOString(), to, held: !!(r && r.id === 'training'), by: who, link: !!m.link, form: true };
+        if (log && rel.trip) await log(SITE, rel.trip, { type: 'text', kind: 'release-local', to, text: m.text, by: `${who} (release form to ${d.name})`, held: sent.held }).catch(() => {});
+        await db.update(ASSIGN, (cur) => { const c = { ...(cur || {}) }; const had = c[id] && c[id].code === d.code ? c[id] : null; c[id] = { code: d.code, name: d.name, unit: (had && had.unit) || d.units[0] || null, by: (had && had.by) || who, at: (had && had.at) || sent.at, sent }; return c; }, {});
+        res.json({ ok: true, driver: d.name, sent, text: m.text });
+      } catch (e) { res.status(502).json({ error: e.message }); }
+    });
     app.put('/truckmate/local-fleet/:code', requireAuth, async (req, res) => {
       if (!enabled) return res.status(503).json({ error: 'Needs the database.' });
       const code = pad4(String(req.params.code).replace(/\D/g, '')); const b = req.body || {};

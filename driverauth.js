@@ -90,6 +90,15 @@ export function mergeRoster(samsara = [], profiles = {}, saved = {}, self = {}) 
     out.set(k, { ...cur, name: p.name || cur.name, phones: [...mine, ...cur.phones.filter((x) => !mine.some((y) => y.number === x.number))], email: p.email || null, emergency: p.emergency || null,
       photoAt: p.photoAt || null, selfUpdatedAt: p.updatedAt || null, samsaraDiffers: !!(sam && cell && sam.number !== cell.number) });
   }
+  // the cell dispatch set for texting (Dec 2: edited on the release text): first, unless the driver changed their own number later
+  for (const [code, p] of Object.entries(profiles || {})) {
+    const n = last10(p && p.textCell); const k = norm(code); const cur = out.get(k);
+    if (!n || !cur) continue;
+    const mine = (self || {})[code] || (self || {})[k];
+    if (mine && mine.updatedAt && p.textCellAt && Date.parse(mine.updatedAt) > Date.parse(p.textCellAt)) continue;
+    const had = cur.phones.find((x) => x.number === n) || { number: n, label: 'Cell', from: 'console' };
+    out.set(k, { ...cur, phones: [had, ...cur.phones.filter((x) => x.number !== n)] });
+  }
   return [...out.values()].map((d) => ({ ...d, phone: d.phones.length ? d.phones[0].number : null }));
 }
 const hasPhone = (d, p) => !!(d && p && (d.phones || [{ number: last10(d.phone) }]).some((x) => x.number === p));
@@ -522,6 +531,25 @@ export function initDriverAuth(app, { requireAuth, requireAdmin = null, db, sign
     const at = new Date(now()).toISOString();
     await db.update(PROFILES, (cur) => { const had = (cur || {})[code] || {}; return { ...(cur || {}), [code]: { code: String(req.params.code).trim().toUpperCase().slice(0, 12), name, phones, addedBy: had.addedBy || who(req), addedAt: had.addedAt || at, updatedBy: who(req), updatedAt: at } }; }, {});
     req.body = { driver: code, name, phones: phones.length };   // the activity log: who changed which driver (not the numbers)
+    forget();
+    return res.json({ ok: true, driver: (await everyone()).find((d) => norm(d.code) === code) || null });
+  });
+  // the cell to text, changed from the console (Dec 2: the release text form): kept on the driver's profile (it signs them in too)
+  // and texted first from now on. { number, name? } — name only when the driver has no profile yet.
+  app.put('/truckmate/driver-profiles/:code/cell', requireAuth, async (req, res) => {
+    if (!isStaff(req.user)) return res.status(403).json({ error: 'Dispatch logins only.' });
+    if (!enabled) return res.status(503).json({ error: 'Not available right now.' });
+    const code = norm(req.params.code); const b = req.body || {};
+    if (!/^[A-Z0-9-]{1,12}$/.test(code)) return res.status(400).json({ error: 'That driver ID doesn\'t look right.' });
+    const n = last10(b.number);
+    if (!n) return res.status(400).json({ error: `"${String(b.number || '').slice(0, 20)}" isn't a 10-digit phone number.` });
+    const known = (await everyone()).find((d) => norm(d.code) === code) || null;
+    const name = (known && known.name) || String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
+    if (!known && !name) return res.status(400).json({ error: 'Add the driver\'s name.' });
+    const at = new Date(now()).toISOString();
+    await db.update(PROFILES, (cur) => { const had = (cur || {})[code] || {}; const phones = [{ number: n, label: 'Cell' }, ...(had.phones || []).filter((x) => last10(x.number) !== n)].slice(0, 6);
+      return { ...(cur || {}), [code]: { ...had, code: had.code || String(req.params.code).trim().toUpperCase().slice(0, 12), name: had.name || (known && known.console ? known.name : null) || (known ? null : name), phones, textCell: n, textCellAt: at, addedBy: had.addedBy || who(req), addedAt: had.addedAt || at, updatedBy: who(req), updatedAt: at } }; }, {});
+    req.body = { driver: code, cell: 'changed' };   // the activity log: who changed which driver's cell (not the number)
     forget();
     return res.json({ ok: true, driver: (await everyone()).find((d) => norm(d.code) === code) || null });
   });
