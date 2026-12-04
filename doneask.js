@@ -27,14 +27,17 @@ const city = (z) => String(z || '').split(',').slice(0, 2).join(',').trim();
 // The loads to ask about: on the board with a "Probably finished" guess, or in Not closed. → [{ trip, codes, why, place }]. Pure.
 export function candidates(board = {}) {
   const out = [];
+  // a yard release still waiting on its local delivery (Dec 4, trip 628306): the OTR driver dropping the trailer at our yard is not
+  // the load delivered — only the yard sheet / the local delivery closes it, so the OTR crew is never asked
+  const releasing = new Set((board.trips || []).filter((it) => it && it._yardRelease && !/^(completed|cancelled)$/.test(it._yardRelease.stage)).map(tripNo));
   for (const it of board.trips || []) {
-    if (!it || !it._finishGuess || it._oc || /^OC/i.test(String(tripOf(it).powerUnit || ''))) continue;
+    if (!it || releasing.has(tripNo(it)) || !it._finishGuess || it._oc || /^OC/i.test(String(tripOf(it).powerUnit || ''))) continue;
     const codes = [tripOf(it).driver, tripOf(it).driver2].map(norm).filter(Boolean);
     if (codes.length) out.push({ trip: tripNo(it), codes, why: it._finishGuess, place: city(tripOf(it).destZoneDesc) || null });
   }
   for (const u of board.unclosed || []) {
     const codes = [u.driver, u.driver2].map(norm).filter(Boolean);
-    if (u.trip && codes.length && !/^OC/i.test(String(u.unit || ''))) out.push({ trip: String(u.trip), codes, why: `${u.by} ${u.unit} is on trip ${u.newTrip}, TruckMate still has this load open`, place: city(u.dest) || null });
+    if (u.trip && codes.length && !releasing.has(String(u.trip)) && !/^OC/i.test(String(u.unit || ''))) out.push({ trip: String(u.trip), codes, why: `${u.by} ${u.unit} is on trip ${u.newTrip}, TruckMate still has this load open`, place: city(u.dest) || null });
   }
   return out;
 }

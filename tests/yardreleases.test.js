@@ -188,6 +188,9 @@ test('assign + send: a manual pick is saved and wins; the text goes to the drive
   assert.equal(tf.out.sent.picture, true);
   const tok2 = sms[0].text.match(/release-form\/([0-9a-f]+)\.pdf/)[1];
   assert.equal(m.get('taReleaseLinks')[tok2].form.comments, 'Use door 4', 'the PDF is the edited form');
+  const lg = logs.at(-1)[2]; assert.equal(lg.image.url, sms[0].text.match(/https:\/\/\S+\.pdf/)[0].replace(/\.pdf$/, '.png'), 'the conversation shows the picture too');
+  let png = null; await routes['GET /release-form/:token.png']({ params: { token: tok2 } }, { set() {}, end: (b) => { png = b; }, status() { return this; }, send() {} });
+  assert.equal(png.slice(1, 4).toString(), 'PNG');
   assert.equal(m.get('taReleaseAssign:florida-beauty')[id].code, '4712');
   assert.equal((await call('POST /truckmate/releases/text-form', { body: { id, code: '4712', phone: '555' } })).code, 400, 'a 10-digit cell');
   assert.match((await call('POST /truckmate/releases/text-form', { body: { id, code: '5008', phone: '3055550102' } })).out.error, /replied STOP/);

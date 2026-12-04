@@ -619,7 +619,7 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
         try { r = await sendSms({ to, text: m.text, attachments: [{ name: `Release-${rel.trip || 'form'}.png`, contentType: 'image/png', bytes: releasePng(form) }] }); pic = !!(r && (r.mms || r.id === 'training')); }
         catch (e) { console.warn('[release picture]', e.message); r = await sendSms({ to, text: m.text }); }
         const sent = { at: new Date(now()).toISOString(), to, held: !!(r && r.id === 'training'), by: who, link: !!m.link, form: true, picture: pic };
-        if (log && rel.trip) await log(SITE, rel.trip, { type: 'text', kind: 'release-local', to, text: m.text, by: `${who} (release form to ${d.name})`, held: sent.held }).catch(() => {});
+        if (log && rel.trip) await log(SITE, rel.trip, { type: 'text', kind: 'release-local', to, text: m.text, by: `${who} (release form to ${d.name})`, held: sent.held, ...(pic && m.link ? { image: { url: m.link.replace(/\.pdf$/, '.png'), name: `Release-${rel.trip || 'form'}.png` } } : {}) }).catch(() => {});
         await db.update(ASSIGN, (cur) => { const c = { ...(cur || {}) }; const had = c[id] && c[id].code === d.code ? c[id] : null; c[id] = { code: d.code, name: d.name, unit: (had && had.unit) || d.units[0] || null, by: (had && had.by) || who, at: (had && had.at) || sent.at, sent }; return c; }, {});
         res.json({ ok: true, driver: d.name, sent, text: m.text });
       } catch (e) { res.status(502).json({ error: e.message }); }
@@ -638,6 +638,15 @@ export function initYardReleases(app, { requireAuth, db, getBoard, trailerHubs =
   }
   // the release form the driver opens from the text (no login: a long random link that ends after 14 days)
   if (app) {
+    // the same form as the picture the driver got, so the conversation in Phone & Messages shows it too (Dec 3)
+    app.get('/release-form/:token.png', async (req, res) => {
+      try {
+        const l = (((await db.get(LINKS, {})) || {})[String(req.params.token)]);
+        if (!l || Date.parse(l.exp) < now()) return res.status(404).send('This release form link has expired.');
+        res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600' });
+        res.end(releasePng(cleanForm(l.form)));
+      } catch (e) { res.status(500).send('Could not make the picture.'); }
+    });
     app.get('/release-form/:token.pdf', async (req, res) => {
       try {
         const l = (((await db.get(LINKS, {})) || {})[String(req.params.token)]);

@@ -15,6 +15,14 @@ test('who gets asked: a "Probably finished" load on the board, or one in Not clo
   ]);
 });
 
+test('a yard release still waiting on its local delivery is never asked about (Dec 4, trip 628306 closed by the OTR driver)', () => {
+  const board = {
+    trips: [T('628306', { _finishGuess: 'trailer dropped', _yardRelease: { stage: 'at-yard' } }), T('628243', { _finishGuess: 'x', _yardRelease: { stage: 'completed' } })],
+    unclosed: [{ trip: '628306', by: 'truck', unit: '2219', newTrip: '628400', driver: '2881', dest: 'DEERFIELD BEACH, FL' }],
+  };
+  assert.deepEqual(candidates(board).map((c) => c.trip), ['628243']);
+});
+
 test('asked once; again after 2 h with no answer, then not again; after a No, again 12 h later if it still looks finished', () => {
   const c = [{ trip: '627335', codes: ['2000'], why: 'w', place: 'SANTA ANA, CA' }];
   const t0 = Date.parse('2026-11-18T19:00:00Z');
