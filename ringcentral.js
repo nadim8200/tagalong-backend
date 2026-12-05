@@ -68,6 +68,21 @@ export function pickTextNumber(records = [], prefer = null) {
 // mode still applies inside sendSms (Jarvis's own texts go only to the allowed cell).
 let sharedLine = null;
 export const sharedSms = (opts) => (sharedLine ? sharedLine('__shared', opts) : Promise.reject(new Error('Texting is not set up yet.')));
+// The outbound texts in a message-store page that went to one cell (10 digits), newest first. Pure.
+export function sentTo(records = [], phone) {
+  const ten = (x) => String(x || '').replace(/\D/g, '').slice(-10);
+  return records.filter((m) => (m.to || []).some((t) => ten(t.phoneNumber) === phone))
+    .map((m) => ({ id: String(m.id), at: m.creationTime, text: m.subject || '', status: m.messageStatus || null, picture: mmsImages(m).length > 0 }))
+    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+}
+// Midnight today in Miami, as a Date. Pure.
+export function miamiMidnight(d = new Date()) {
+  const ymd = d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const off = new Date(`${ymd}T12:00:00Z`).toLocaleString('en-US', { timeZone: 'America/New_York', timeZoneName: 'shortOffset' }).match(/GMT([+-]\d+)/);
+  const h = off ? -Number(off[1]) : 5;
+  return new Date(`${ymd}T${String(h).padStart(2, '0')}:00:00Z`);
+}
+
 export function initRingCentral(app, { requireAuth, db, pool, env = process.env }) {
   const cfgKey = 'taRingCentral';
 
@@ -452,6 +467,29 @@ export function initRingCentral(app, { requireAuth, db, pool, env = process.env 
       const r = await ringOut(owner, { from: mine, to, callerId: cfg && cfg.fromNumber });
       if (onCall) { try { await onCall({ req, to, trip: b.trip ? String(b.trip) : null, label: b.label ? String(b.label).slice(0, 80) : null, by: (req.user && (req.user.name || req.user.email)) || 'dispatcher' }); } catch { /* logging only */ } }
       res.json({ ok: true, ...r, ringing: mine });
+    } catch (e) { res.status(502).json({ error: e.message }); }
+  });
+
+  // Texts the company line sent to one cell (Dec 4, Nadim Tellez: "add a text count … so you can see all the 14 text it sent me
+  // today"): RingCentral's own sent history, so it counts everything — Jarvis's automatic texts and a dispatcher's — even ones
+  // sent before this existed. Admins only. ?phone= (default Nadim's cell) &hours= (default since midnight Miami, max 7 days).
+  app.get('/ringcentral/sent-to', requireAuth, async (req, res) => {
+    const u = req.user || {};
+    if (!(u.admin || u.companyAdmin || u.role === 'admin')) return res.status(403).json({ error: 'Admins only.' });
+    const phone = String(req.query.phone || '3055040711').replace(/\D/g, '').slice(-10);
+    if (phone.length !== 10) return res.status(400).json({ error: 'That phone number does not look right.' });
+    const hours = Number(req.query.hours);
+    const since = hours > 0 ? new Date(Date.now() - Math.min(hours, 168) * 3600000) : miamiMidnight(new Date());
+    try {
+      const texts = [];
+      let page = 1;
+      for (; page <= 10; page += 1) {
+        const q = new URLSearchParams({ messageType: 'SMS', direction: 'Outbound', dateFrom: since.toISOString(), perPage: '250', page: String(page) });
+        const j = await rcFetch('__shared', `/restapi/v1.0/account/~/extension/~/message-store?${q}`); // eslint-disable-line no-await-in-loop
+        texts.push(...sentTo(j.records || [], phone));
+        if (!(j.navigation && j.navigation.nextPage)) break;
+      }
+      res.json({ phone, since: since.toISOString(), count: texts.length, texts });
     } catch (e) { res.status(502).json({ error: e.message }); }
   });
 

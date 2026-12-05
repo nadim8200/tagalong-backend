@@ -9,6 +9,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { TRAINING_SLOT, trainingRow } from './latemail.js';
 import { sender } from './ringcentral.js';
+import { setMailQuiet } from './mailer.js';
 
 const KEY = 'taTrainingMode';
 const okEmail = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(e || ''));
@@ -96,12 +97,35 @@ export function initTraining(app, { requireAuth, requireAdmin, db, sendDirect })
     if (info && [info.to, ...(Array.isArray(info.phones) ? info.phones : [])].some((x) => x && allowedMatch(auto, x))) return null;
     // held texts are dropped quietly — no "Jarvis would have texted" email — unless an admin turns copies back on
     if (kind === 'text' && !c.textCopies) return { training: true, held: kind, to: info.to || null, quiet: true };
+    if (c.quiet) return { training: true, held: kind, to: info.to || null, quiet: true };   // quiet: no "would have" email (Dec 4)
     const copy = heldCopy(kind, info);
     try { await sendDirect({ to: c.to, subject: copy.subject, html: copy.html }); } catch (e) { console.warn('[training] copy:', e.message); }
     return { training: true, held: kind, to: info.to || null };
   }
 
-  app.get('/truckmate/training', requireAuth, async (req, res) => { const c = await cfg(); const u = req.user || {}; if (!(u.admin || u.role === 'admin')) return res.json({ on: false, show: false, to: [], allow: [] }); return res.json({ on: !!c.on, show: true, to: c.to || [], allow: c.allow || [], textCopies: !!c.textCopies, since: c.since || null, by: c.by || null }); });   // only the platform admin sees it's on
+  // Quiet (Dec 4, Nadim Tellez: "stop all emails from jarvis to me except the wrong site one. but still look and learn keep doing the
+  // work"): an email Jarvis sends on its own that would land only in Nadim's inbox (the training previews, alerts, copies) is not sent —
+  // logged instead, and everything behind it (tracking, alerts on the board, answers) goes on. No copies to him either. Still sent:
+  // the wrong-site email, live ones (callbacks), password / sign-in emails, and anything a signed-in person sent to their own address.
+  const QUIET_LOG = 'taQuietMail';
+  const AUTH_MAIL = /password|sign[- ]?in|login|security|verif/i;
+  async function quietCheck(m, recipients, { env = process.env } = {}) {
+    const c = await cfg();
+    if (!c.quiet || (m && m.kind === 'wrong-site') || AUTH_MAIL.test(String((m && m.subject) || ''))) return null;
+    if (liveNow.getStore()) return 'nocopy';
+    const mine = new Set([...(c.to || []), 'ntellez@floridabeauty.us', ...String(env.MAIL_COPY_TO || '').split(',')].map((x) => String(x).trim().toLowerCase()).filter(Boolean));
+    const st = sender.getStore(); const me = String((st && st.user && st.user.email) || '').toLowerCase();
+    const list = (recipients || []).map((x) => String(x).trim().toLowerCase());
+    if (me && byPerson() && list.includes(me)) return null;   // asked for it themselves (a preview, an example)
+    if (!list.length || !list.every((x) => mine.has(x))) return 'nocopy';   // real people get it; Nadim no copy
+    if (enabled) Promise.resolve().then(() => db.update(QUIET_LOG, (cur) => [{ at: new Date().toISOString(), subject: String((m && m.subject) || '').slice(0, 200), to: list }, ...(Array.isArray(cur) ? cur : [])].slice(0, 300), [])).catch(() => {});
+    return 'skip';
+  }
+  setMailQuiet(quietCheck);
+
+  app.get('/truckmate/training', requireAuth, async (req, res) => { const c = await cfg(); const u = req.user || {}; if (!(u.admin || u.role === 'admin')) return res.json({ on: false, show: false, to: [], allow: [] }); return res.json({ on: !!c.on, quiet: !!c.quiet, show: true, to: c.to || [], allow: c.allow || [], textCopies: !!c.textCopies, since: c.since || null, by: c.by || null }); });   // only the platform admin sees it's on
+  // what quiet held back (newest first) — to look over while we fine-tune
+  app.get('/admin/training/quiet-log', requireAdmin, async (req, res) => res.json({ quiet: !!(await cfg()).quiet, held: enabled ? ((await db.get(QUIET_LOG, [])) || []) : [] }));
   app.put('/admin/training', requireAdmin, async (req, res) => {
     if (!enabled) return res.status(503).json({ error: 'Needs the database.' });
     const b = req.body || {};
@@ -109,10 +133,10 @@ export function initTraining(app, { requireAuth, requireAdmin, db, sendDirect })
     if (b.on && !to.length) return res.status(400).json({ error: 'Add at least one test email first.' });
     const cur = (await db.get(KEY, {})) || {};
     const allow = Array.isArray(b.allow) ? [...new Set(b.allow.map((x) => String(x).trim().toLowerCase()).filter((x) => okEmail(x) || digits(x).length === 10))].slice(0, 20) : (Array.isArray(cur.allow) ? cur.allow : DEFAULT_ALLOW);
-    const next = { on: b.on != null ? !!b.on : !!cur.on, to: to.length || b.to != null ? to : (cur.to || []), allow, textCopies: b.textCopies != null ? !!b.textCopies : !!cur.textCopies, since: b.on ? (cur.on ? cur.since : new Date().toISOString()) : (b.on == null ? cur.since || null : null), by: (req.user && (req.user.name || req.user.email)) || 'admin' };
+    const next = { on: b.on != null ? !!b.on : !!cur.on, to: to.length || b.to != null ? to : (cur.to || []), allow, textCopies: b.textCopies != null ? !!b.textCopies : !!cur.textCopies, quiet: b.quiet != null ? !!b.quiet : !!cur.quiet, since: b.on ? (cur.on ? cur.since : new Date().toISOString()) : (b.on == null ? cur.since || null : null), by: (req.user && (req.user.name || req.user.email)) || 'admin' };
     await db.set(KEY, next);
     cache = { at: 0, cfg: next };
     res.json(next);
   });
-  return { cfg, mailGuard, hold, active };
+  return { cfg, mailGuard, hold, active, quietCheck };
 }

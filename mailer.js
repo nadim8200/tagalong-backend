@@ -66,6 +66,10 @@ export function mailCopy(env = process.env, already = []) {
 // training mode (training.js) rewrites every email unless sent { direct: true }
 let guard = null;
 export const setMailGuard = (fn) => { guard = fn; };
+// Quiet (Dec 4, training.js): fn(message, recipients) → 'skip' (not sent; the work behind it goes on), 'nocopy' (sent, no copy to
+// MAIL_COPY_TO) or null. Runs on every email, direct ones too.
+let quiet = null;
+export const setMailQuiet = (fn) => { quiet = fn; };
 
 // Every picture shown inside an email gets a name no other email has. Outlook keeps a chain together and, when two emails on it both
 // say "bkphoto1" or "truckmap", shows the first email's picture in the later one (the 1:18 PM tire photo instead of the update's axle
@@ -93,8 +97,10 @@ export async function sendMail(message, { env = process.env, fetchFn = globalThi
   const list = (Array.isArray(to) ? to : String(to || '').split(/[,;\s]+/)).map((x) => String(x).trim()).filter((x) => /@/.test(x));
   if (!list.length) throw new Error('No recipients.');
   const ccList = (Array.isArray(cc) ? cc : String(cc || '').split(/[,;\s]+/)).map((x) => String(x).trim()).filter((x) => /@/.test(x) && !list.includes(x));
+  const q = quiet ? await Promise.resolve(quiet(guarded, [...list, ...ccList], { env })).catch(() => null) : null;
+  if (q === 'skip') return { ok: true, to: list, from: cfg.from, skipped: 'quiet' };
   const t = await token(cfg, fetchFn);
-  const bcc = noCopy ? [] : mailCopy(env, [...list, ...ccList]);
+  const bcc = noCopy || q === 'nocopy' ? [] : mailCopy(env, [...list, ...ccList]);
   // a threaded email with pictures (Nov 26, breakdowns): MIME multipart/mixed so the thread headers survive (Graph's JSON send drops them)
   if (attachments.length && guarded.headers && typeof guarded.headers === 'object') {
     const b64 = (x) => Buffer.from(x).toString('base64').replace(/.{76}/g, '$&\r\n');

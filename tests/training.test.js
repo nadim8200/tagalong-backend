@@ -93,3 +93,21 @@ test('training: callback requests are live — their email, texts and calls go o
   assert.deepEqual(live.m.to, ['giovanni@floridabeauty.us']); assert.equal(live.text, null); assert.equal(live.call, null);
   assert.deepEqual((await t.mailGuard(mail)).to, ['ntellez@floridabeauty.us'], 'anything else: still to the test address');
 });
+
+test('quiet (Dec 4): Jarvis emails only Nadim would get are skipped and logged; wrong-site, live and sign-in emails still go; no copies', async () => {
+  const db = memDb(); db.update = async (k, fn, fb) => { const v = fn(await db.get(k, fb)); await db.set(k, v); return v; }; const routes = {}; const sent = [];
+  const app = { get: (p, ...h) => { routes[`GET ${p}`] = h.at(-1); }, put: (p, ...h) => { routes[`PUT ${p}`] = h.at(-1); } };
+  const t = initTraining(app, { requireAuth: (q, s, n) => n(), requireAdmin: (q, s, n) => n(), db, sendDirect: async (m) => { sent.push(m); } });
+  const me = ['ntellez@floridabeauty.us'];
+  assert.equal(await t.quietCheck({ subject: 'Late' }, me), null, 'off: as before');
+  await routes['PUT /admin/training']({ body: { on: true, to: me, quiet: true } }, { json() {}, status() { return this; } });
+  assert.equal(await t.quietCheck({ subject: '[TRAINING → ops@broker.com] Late' }, me), 'skip');
+  assert.equal(await t.quietCheck({ subject: 'Wrong site', kind: 'wrong-site' }, me), null);
+  assert.equal(await t.quietCheck({ subject: 'Reset your Dynamic Dispatch password' }, me), null);
+  assert.equal(await asLive(() => t.quietCheck({ subject: 'Call back' }, ['ana@floridabeauty.us'])), 'nocopy');
+  assert.equal(await t.quietCheck({ subject: 'Rundown' }, ['ronen@floridabeauty.us']), 'nocopy', 'a real person still gets it, without the copy');
+  assert.equal(await sender.run({ user: { email: 'ntellez@floridabeauty.us', admin: true } }, () => t.quietCheck({ subject: '[EXAMPLE] x' }, me)), null, 'asked for it himself');
+  assert.deepEqual(await t.hold('call', { to: '3055550100' }), { training: true, held: 'call', to: '3055550100', quiet: true }); assert.equal(sent.length, 0, 'no "would have called" email');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await db.get('taQuietMail', []))[0].subject, '[TRAINING → ops@broker.com] Late');
+});
