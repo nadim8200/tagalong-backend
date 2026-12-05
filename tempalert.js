@@ -22,6 +22,11 @@ const SENT = (site) => `taLtlTempSent:${site}`;     // texts already sent: trail
 const MIN = 60000;
 const PHASE = (site) => `taLtlTempPhase:${site}`;   // trip → { phase, since } (how long it has been loading)
 export const FREEZE_F = 33;          // flowers at or below this freeze
+// after a FREEZE RISK text, BACK IN RANGE only once the trailer is clearly safe: this far above the freeze line, for this long by
+// the readings' own times (Dec 4, Nadim Tellez: "yes fix it" — trailer 18106 at 32–34°F texted FREEZE RISK / BACK IN RANGE 9 times
+// in a day). Until then a dip back to the line is the same problem: no new text (a 3°F colder reading still sends an update).
+export const BACK_MARGIN_F = 1.5;
+export const BACK_HOLD_MIN = 30;
 export const SEVERE_F = 10;          // this far warm → 30 minutes, not 2 hours
 export const SEVERE_HOLD_MIN = 30;
 export const LOADING_MAX_MIN = 180;  // doors-open allowance while loading
@@ -311,6 +316,11 @@ export function initLtlTempAlert({ db, sendMail = null, emails = async () => [],
       const c = it && it._loadTemp && it._loadTemp.current;
       const at = c ? Date.parse(c.at || '') : null;
       if (!it || !ONBOARD.has(phases[k]) || !c || c.readingF == null || !at || (prev.readAt && at <= prev.readAt) || now() - at > 240 * MIN) { if (it && ONBOARD.has(phases[k])) next[k] = prev; continue; }
+      if (prev.kind === 'freeze') {
+        if (r1(c.readingF) < FREEZE_F + BACK_MARGIN_F) { next[k] = { ...prev, warmSince: null }; continue; }   // still at the line
+        const ws = prev.warmSince || at;
+        if (at - ws < BACK_HOLD_MIN * MIN) { next[k] = { ...prev, warmSince: ws }; continue; }                // safe, not for long yet
+      }
       back.push({ x: { ...base(it), readingF: r1(c.readingF), setF: c.setF != null ? r1(c.setF) : null, at }, prev });
     }
     await db.set(KEY(site), next);

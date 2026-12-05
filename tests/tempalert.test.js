@@ -154,6 +154,8 @@ test('yesterday\'s texts that should not have gone out — and the ones that mus
   assert.match(texts[0], /^FREEZE RISK - FLOWERS\nTrailer 7136 \| Trip 5\nReading: 32\.6°F\nSet point: 35\.0°F/);
   assert.match(texts[0], /At or below 33°F: 2 readings in a row since Nov 13, 8:15 AM ET/);
   await run(45, [load('5', 35, 35, 45)]);
+  assert.equal(texts.length, 1, 'just back above the line: wait until it stays safe');
+  await run(75, [load('5', 35, 35, 75)]);
   assert.match(texts[1], /^TEMP BACK IN RANGE\n/);
   // set to 30°F with flowers on board → FREEZE RISK set point text right away
   m.clear(); texts.length = 0;
@@ -231,4 +233,23 @@ test('the texts carry the load number and a Google Maps link to the unit (Nov 24
   assert.match(t, /\nLoad: M5067500 \+12 more\nLocation: 88 Hicks Ave, Medford, MA\nMap: https:\/\/maps\.google\.com\/\?q=42\.40228,-71\.10221\nJarvis/);
   const sp = tempMessage({ kind: 'setpoint', trip: '627754', trailer: '262074', setF: 36, offF: 2, refText: 'required 34°F', load: 'B181094', map: 'https://maps.google.com/?q=1.00000,2.00000' }).sms;
   assert.equal(sp, 'LTL set point alert: trip 627754 trailer 262074 is set to 36F but the load needs 34°F.\nLoad: B181094\nMap: https://maps.google.com/?q=1.00000,2.00000');
+});
+
+test('a trailer sitting on the freeze line (18106, Dec 4) texts FREEZE RISK once, then BACK IN RANGE only when clearly safe', async () => {
+  const m = new Map(); const db = { enabled: true, get: async (k, fb) => (m.has(k) ? JSON.parse(JSON.stringify(m.get(k))) : fb), set: async (k, v) => m.set(k, v) };
+  const texts = []; let clock = at(0);
+  const a = initLtlTempAlert({ db, emails: async () => [], phones: async () => ['+13055040711'], sendSms: async (to, t) => texts.push(t), now: () => clock });
+  const load = (f, min) => ltlAt('628385', f, 35, min, { trip: { tripNumber: '628385', powerUnit: '4562', trailer: '18106', status: 'DEPCONS', origZoneDesc: 'MIAMI TERMINAL' } });
+  const run = async (min, f) => { clock = at(min) + 60000; await a.process('s', { trips: [load(f, min)] }); };
+  const seq = [35, 32.9, 32.6, 33.4, 33.9, 32.8, 32.5, 33.2, 34.0, 32.9, 33.0, 33.6];
+  for (let i = 0; i < seq.length; i += 1) await run(i * 10, seq[i]);
+  assert.equal(texts.filter((t) => /^FREEZE RISK/.test(t)).length, 1, 'one problem, one text');
+  assert.equal(texts.filter((t) => /^TEMP BACK IN RANGE/.test(t)).length, 0, 'never clearly safe yet');
+  await run(130, 34.6); await run(145, 34.8);
+  assert.equal(texts.length, 1, '34.5°F+ for 15 minutes: not yet');
+  await run(160, 35.0);
+  assert.equal(texts.length, 2);
+  assert.match(texts[1], /^TEMP BACK IN RANGE\nTrailer 18106 \| Trip 628385\nReading: 35\.0°F/);
+  await run(170, 32.8); await run(180, 32.7);
+  assert.match(texts[2], /^FREEZE RISK/, 'after a real recovery, a new freeze texts again');
 });
