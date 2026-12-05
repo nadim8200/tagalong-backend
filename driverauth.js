@@ -250,13 +250,13 @@ export function initDriverAuth(app, { requireAuth, requireAdmin = null, db, sign
       const loads = loadsFor(req.driver.code, await board());
       // "I'm done with this load" (doneask.js): it leaves this driver's app right away, even before TruckMate is updated
       const handed = (await db.get(`taDriverHandoff:${SITE}`, {}).catch(() => ({}))) || {};
-      loads.current = loads.current.filter((l) => !(handed[l.trip] && (handed[l.trip].codes || []).includes(norm(req.driver.code))));
+      loads.current = loads.current.filter((l) => !(handed[l.trip] && (handed[l.trip].codes || []).map(norm).includes(norm(req.driver.code))));
       const trips = [...loads.current, ...loads.next].map((l) => l.trip);
       // what dispatch sent the driver for each load: a message, or a rate con they checked and sent. A draft Jarvis made from a
       // rate con stays in the console until a dispatcher sends it
       if (sheets) for (const l of [...loads.current, ...loads.next]) { const sh = await sheets.get(l.trip); l.sheet = sheets.visible(sh) ? await sheets.forDriver(sh) : null; } // eslint-disable-line no-await-in-loop
-      // the next loads: only the ones a dispatcher sent (the load they're on always shows)
-      if (sheets) loads.next = loads.next.filter((l) => l.sheet);
+      // the next loads: every load TruckMate has them on (Dec 5, Nadim Tellez: "whatever is assigned, he can't see it" — Jarvis was
+      // pushing about a load the app hid until dispatch sent its sheet). What dispatch sent shows on it when there is one.
       // dispatch messages the driver hasn't opened yet, per load (the Chats tab shows them)
       if (unreadFor) for (const l of [...loads.current, ...loads.next]) l.unread = await unreadFor(SITE, l.trip).catch(() => 0); // eslint-disable-line no-await-in-loop
       // an LTL load: the trip sheet's stops, each marked done with boxes and signed paperwork (stopflow.js)

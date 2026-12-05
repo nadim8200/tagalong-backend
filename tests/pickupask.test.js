@@ -61,3 +61,11 @@ test('the load card shows what the driver last said in the app', async () => {
   assert.equal(appStatus({ _stopFlow: { total: 9, done: 3, stops: [{ doneAt: iso(NOW) }] } }, {}).label, 'Stop 3 of 9 done');
   assert.equal(appStatus({}, { 'arrived:BOSTON': { at: iso(NOW - 9e5) }, 'delivered:BOSTON': { at: iso(NOW) } }).label, 'Delivered');
 });
+
+test('a TruckMate driver ID with leading zeros (0986) still finds the question for the app\'s 986 (Dec 5, Ferney Urrego)', async () => {
+  const m = new Map([['taPickupAsk:florida-beauty', { done: {}, asks: { 628570: { codes: ['0986', '2881'], askedAt: iso(NOW), place: 'BOSTON, MA', when: 'Sat, Dec 5, 10:00 AM', answer: null } } }]]);
+  const db = { enabled: true, get: async (k, fb) => (m.has(k) ? JSON.parse(JSON.stringify(m.get(k))) : fb), set: async (k, v) => m.set(k, v), update: async (k, fn, fb) => { const v = fn(m.has(k) ? JSON.parse(JSON.stringify(m.get(k))) : fb); m.set(k, v); return v; } };
+  const a = initPickupAsk(null, { db, getBoard: async () => ({ trips: [] }), env: { NODE_ENV: 'test' }, now: () => NOW });
+  assert.equal((await a.openFor('986')).trip, '628570');
+  assert.equal((await a.answer('628570', '986', { rolling: true, by: 'Ferney Urrego' })).ok, true);
+});

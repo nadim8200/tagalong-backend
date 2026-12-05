@@ -18,7 +18,8 @@ export const GPS_FRESH_MS = 15 * MIN;
 export const OPEN_MS = 12 * 3600000;
 const tripOf = (it) => (it && it.trip) || it || {};
 const tripNo = (it) => String(tripOf(it).tripNumber || '');
-const norm = (c) => String(c == null ? '' : c).trim().toUpperCase();
+// a driver ID with or without TruckMate's leading zeros (0986 = 986: the app signs in as 986) — Dec 5, Ferney Urrego
+const norm = (c) => String(c == null ? '' : c).trim().toUpperCase().replace(/^0+(?=\d)/, '');
 const codesOf = (it) => [tripOf(it).driver, tripOf(it).driver2].map(norm).filter(Boolean);
 const unitOf = (it) => norm(tripOf(it).powerUnit).replace(/^0+(?=\d)/, '');
 const fmt = (ms, tz = 'America/New_York') => new Date(ms).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -109,13 +110,13 @@ export function initPickupAsk(app, { db, requireDriver = null, getBoard, notify 
   // the question waiting for this driver (the app shows it as a pop-up)
   async function openFor(code, site = SITE) {
     const asks = ((await db.get(KEY(site), {})) || {}).asks || {};
-    const hit = Object.entries(asks).find(([, a]) => !a.answer && (a.codes || []).includes(norm(code)) && now() - Date.parse(a.askedAt) <= OPEN_MS);
+    const hit = Object.entries(asks).find(([, a]) => !a.answer && (a.codes || []).map(norm).includes(norm(code)) && now() - Date.parse(a.askedAt) <= OPEN_MS);
     return hit ? { trip: hit[0], place: hit[1].place || null, when: hit[1].when || null, askedAt: hit[1].askedAt } : null;
   }
   // Yes, or No with why → saved once, and dispatch gets the email
   async function answer(trip, code, { rolling, comment, by }, site = SITE) {
     const a = (((await db.get(KEY(site), {})) || {}).asks || {})[String(trip)];
-    if (!a || !(a.codes || []).includes(norm(code))) return { code: 404, error: 'Nothing to answer for that load.' };
+    if (!a || !(a.codes || []).map(norm).includes(norm(code))) return { code: 404, error: 'Nothing to answer for that load.' };
     if (a.answer) return { ok: true, already: true };
     if (typeof rolling !== 'boolean') return { code: 400, error: 'Choose Yes or No.' };
     const why = String(comment || '').trim().slice(0, 1000);

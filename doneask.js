@@ -21,7 +21,8 @@ const KEEP_MS = 3 * 86400000;
 export const CHOICES = ['yes', 'no', 'some'];
 const tripOf = (it) => (it && it.trip) || it || {};
 const tripNo = (it) => String(tripOf(it).tripNumber || '');
-const norm = (c) => String(c == null ? '' : c).trim().toUpperCase();
+// a driver ID with or without TruckMate's leading zeros (0986 = 986: the app signs in as 986) — Dec 5, Ferney Urrego
+const norm = (c) => String(c == null ? '' : c).trim().toUpperCase().replace(/^0+(?=\d)/, '');
 const city = (z) => String(z || '').split(',').slice(0, 2).join(',').trim();
 
 // The loads to ask about: on the board with a "Probably finished" guess, or in Not closed. → [{ trip, codes, why, place }]. Pure.
@@ -153,13 +154,13 @@ export function initDoneAsk(app, { db, requireDriver = null, getBoard, notify = 
   async function openFor(code, site = SITE) {
     const asks = ((await db.get(KEY(site), {})) || {}).asks || {};
     const t = now();
-    const hit = Object.entries(asks).find(([, a]) => !a.answer && (a.codes || []).includes(norm(code)) && t - Date.parse(a.lastAskedAt || a.askedAt) <= OPEN_MS);
+    const hit = Object.entries(asks).find(([, a]) => !a.answer && (a.codes || []).map(norm).includes(norm(code)) && t - Date.parse(a.lastAskedAt || a.askedAt) <= OPEN_MS);
     return hit ? { trip: hit[0], place: hit[1].place || null, why: hit[1].why || null, askedAt: hit[1].lastAskedAt || hit[1].askedAt } : null;
   }
   // a tap (yes / no / some) and/or a typed answer → saved once; Yes closes the load
   async function answer(trip, code, { choice, text, by }, site = SITE) {
     const a = (((await db.get(KEY(site), {})) || {}).asks || {})[String(trip)];
-    if (!a || !(a.codes || []).includes(norm(code))) return { code: 404, error: 'Nothing to answer for that load.' };
+    if (!a || !(a.codes || []).map(norm).includes(norm(code))) return { code: 404, error: 'Nothing to answer for that load.' };
     if (a.answer) return { ok: true, already: true };
     const c = CHOICES.includes(choice) ? choice : null;
     const words = String(text || '').trim().slice(0, 1000);

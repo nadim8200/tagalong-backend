@@ -141,7 +141,7 @@ test('a driver sees the load message dispatch sent on each load and taps OK', as
   await call('POST /driver/auth/login', { body: { driverId: '0986', phone: '3055550100', newPin: '2580' } });
   const token = (await call('POST /driver/auth/login', { body: { driverId: '0986', phone: '3055550100', pin: '2580' } })).body.token;
   const me = await call('GET /driver/me', { token });
-  assert.equal(me.body.current[0].sheet.stops[0].map, 'm'); assert.deepEqual(me.body.next, [], 'a next load dispatch hasn\'t sent stays off the tab');
+  assert.equal(me.body.current[0].sheet.stops[0].map, 'm'); assert.deepEqual(me.body.next.map((l) => [l.trip, l.sheet]), [['626300', null]], 'a load TruckMate has them on shows even before dispatch sends its sheet (Dec 5)');
   assert.equal((await call('POST /driver/me/loads/:trip/ok', { token, params: { trip: '626265' } })).body.ok, true);
   assert.deepEqual(okd, [['626265', 'Frank U']]);
   assert.equal((await call('POST /driver/me/loads/:trip/ok', { token, params: { trip: '626301' } })).status, 404, 'not theirs');
@@ -183,11 +183,11 @@ test('the Next load tab shows only loads a dispatcher sent; the load they are on
   await call('POST /driver/auth/login', { body: { driverId: '0986', phone: '3055550100', newPin: '2580' } });
   const token = (await call('POST /driver/auth/login', { body: { driverId: '0986', phone: '3055550100', pin: '2580' } })).body.token;
   let me = (await call('GET /driver/me', { token })).body;
-  assert.deepEqual([me.current.map((l) => l.trip), me.next.map((l) => l.trip)], [['626265'], []], 'not sent yet: no next load');
+  assert.deepEqual([me.current.map((l) => l.trip), me.next.map((l) => [l.trip, l.sheet])], [['626265'], [['626300', null]]], 'not sent yet: the load shows, without a sheet');
   assert.equal(me.current[0].sheet, null);
   store['626300'] = { ...store['626300'], sentAt: '2026-11-03T22:00:00Z' };
   me = (await call('GET /driver/me', { token })).body;
-  assert.deepEqual(me.next.map((l) => l.trip), ['626300'], 'sent: it shows');
+  assert.deepEqual(me.next.map((l) => [l.trip, !!l.sheet]), [['626300', true]], 'sent: it shows with what dispatch sent');
 });
 
 test('the console\'s Driver app section: each driver signed in or not, notifications, last in the app; the load sent, notified, opened, confirmed', async () => {
