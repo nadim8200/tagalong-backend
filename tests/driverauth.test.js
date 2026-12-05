@@ -340,3 +340,11 @@ test('Driver app view: a top admin reads a driver\'s app as them (GET only); dis
   assert.equal((await h.call('GET /driver/me', { token: admin, headers: { 'x-view-as-driver': '9999' } })).status, 404);
   assert.equal((await h.call('GET /driver/me', { token: admin })).status, 403, 'without the header it is still drivers only');
 });
+
+test('the driver ID shows as TruckMate writes it: 0986, not Samsara\'s 986 (Dec 5)', async () => {
+  const { tmCode } = await import('../driverauth.js');
+  const trips = [{ trip: { tripNumber: 628570, driver: '0986', driver2: '2881', status: 'ASSGN' } }];
+  assert.equal(tmCode('986', trips), '0986');
+  assert.equal(tmCode('2881', trips), '2881');
+  assert.equal(tmCode('986', []), '986', 'no load on the board: the one on file');
+});

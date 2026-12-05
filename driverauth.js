@@ -134,6 +134,12 @@ export function crewFor(it, code) {
 }
 // who may open the console's Driver app view: top admins (not company admins or dispatchers). Pure.
 export const canViewAs = (u) => !!(u && u.role !== 'driver' && (u.admin === true || u.role === 'admin'));
+// The driver ID as TruckMate writes it (Dec 5, Nadim Tellez: "ferney is 0986 not 986" — Samsara's list drops the leading zero):
+// the code on any of their trips on the board, else the one on file. Pure.
+export function tmCode(code, items = []) {
+  for (const it of items) for (const c of [tripOf(it).driver, tripOf(it).driver2]) if (c && norm(c) === norm(code)) return String(c).trim();
+  return code == null ? code : String(code).trim();
+}
 export function loadsFor(code, items = []) {
   const mine = items.filter((it) => [tripOf(it).driver, tripOf(it).driver2].some((c) => c && norm(c) === norm(code)) && !DONE.test(String(tripOf(it).status || '')));
   const brief = (it) => { const t = tripOf(it); return { trip: tripNo(it), status: t.status || null, truck: t.powerUnit || null, trailer: t.trailer || null, from: t.origZoneDesc || null, to: t.destZoneDesc || null, stops: billsOf(it).slice(0, 20).map((b) => ({ bill: b.billNumber || null, to: b.endZoneDescription || null, customer: b.billToName || null, deliverBy: b.deliverBy || null, pieces: b.pieces != null ? Number(b.pieces) : null, delivered: !!b.actualDelivery })), crew: crewFor(it, code) }; };
@@ -292,13 +298,14 @@ export function initDriverAuth(app, { requireAuth, requireAdmin = null, db, sign
       const rels = (await db.get(`taReleases:${SITE}`, {})) || {};
       for (const l of [...loads.current, ...loads.next]) l.released = releasedFor(rels[l.trip]);
       for (const l of [...loads.current, ...loads.next]) if (l.crew && l.crew.coDriver && !l.crew.coDriver.name) { const c = await byCode(l.crew.coDriver.code).catch(() => null); if (c) l.crew.coDriver.name = c.name || null; } // eslint-disable-line no-await-in-loop
-      if (req.driver.viewOnly) return res.json({ name: req.driver.name, driverId: req.driver.code, ...loads, jarvisPhone: process.env.RETELL_FROM_NUMBER || null, viewOnly: true });
+      const shownId = tmCode(req.driver.code, await board());
+      if (req.driver.viewOnly) return res.json({ name: req.driver.name, driverId: shownId, ...loads, jarvisPhone: process.env.RETELL_FROM_NUMBER || null, viewOnly: true });
       if (trips.length) await db.update(tripsKey(req.driver.code), (cur) => [...new Set([...trips, ...(Array.isArray(cur) ? cur : [])])].slice(0, 300), []);
       // the last time the driver was in the app (dispatch sees it on the load), written at most every 5 minutes
       const seen = (((await db.get(APP, {})) || {}).seen || {})[norm(req.driver.code)];
       if (!seen || now() - Date.parse(seen) > 5 * MIN) await db.update(APP, (cur) => ({ ...(cur || {}), seen: { ...((cur || {}).seen || {}), [norm(req.driver.code)]: new Date(now()).toISOString() } }), {});
       // Jarvis's phone line (Retell): one tap to talk, hands-free over the truck's Bluetooth
-      res.json({ name: req.driver.name, driverId: req.driver.code, ...loads, jarvisPhone: process.env.RETELL_FROM_NUMBER || null });
+      res.json({ name: req.driver.name, driverId: shownId, ...loads, jarvisPhone: process.env.RETELL_FROM_NUMBER || null });
     } catch (e) { res.status(502).json({ error: 'Could not load your loads. Try again.' }); }
   });
   // the driver's homework: the weekly "On the Road Trip Log" for payroll (triplog.js)
